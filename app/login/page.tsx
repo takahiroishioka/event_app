@@ -13,12 +13,17 @@ export default function LoginPage() {
   const [message, setMessage] = useState("");
   const [loading, setLoading] = useState(false);
   const [signupPath, setSignupPath] = useState("/signup");
+  const [taskSpaceLogin, setTaskSpaceLogin] = useState<boolean | null>(null);
 
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const redirect = getRedirectPath();
-    const signupBase = params.get("signup") === "ubm" ? "/signup/ubm" : "/signup";
-    setSignupPath(`${signupBase}?redirect=${encodeURIComponent(redirect)}`);
+    const timer = window.setTimeout(() => {
+      const params = new URLSearchParams(window.location.search);
+      const redirect = getRedirectPath();
+      setTaskSpaceLogin(redirect === "/task-manager" || redirect.startsWith("/task-manager?"));
+      const signupBase = params.get("signup") === "ubm" ? "/signup/ubm" : "/signup";
+      setSignupPath(`${signupBase}?redirect=${encodeURIComponent(redirect)}`);
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, []);
 
   async function handleGoogleLogin() {
@@ -65,7 +70,7 @@ export default function LoginPage() {
       <div className="w-full max-w-md rounded-3xl bg-white p-8 shadow-xl">
         <div className="mb-8 text-center">
           <p className="mb-2 text-sm font-medium text-neutral-500">
-            TYPESTYLE EVENT
+            {taskSpaceLogin === null ? "アカウント" : taskSpaceLogin ? "TaskSpace" : "TYPESTYLE EVENT"}
           </p>
 
           <h1 className="text-3xl font-bold text-neutral-900">
@@ -73,7 +78,7 @@ export default function LoginPage() {
           </h1>
 
           <p className="mt-3 text-sm leading-6 text-neutral-500">
-            イベント情報や配布資料を確認できます
+            {taskSpaceLogin === null ? "アカウントにログインしてください" : taskSpaceLogin ? "タスク・予定を管理できます" : "イベント情報や配布資料を確認できます"}
           </p>
         </div>
 
