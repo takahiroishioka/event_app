@@ -1,0 +1,39 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { addDays, validDate, validateTask, moveTaskDates, timelineSpan, buildTaskTree, descendantIds } from '../lib/task-manager.ts';
+
+const input = { parent_id: null, title: '  原稿を仕上げる  ', project: '', status: 'todo', priority: 'medium', start_date: null, end_date: null, notes: '' };
+const task = (id, parent_id = null, patch = {}) => ({ ...input, id, parent_id, owner_id: 'owner', created_at: `2026-12-${id.padStart(2,'0')}T00:00:00Z`, updated_at: '2026-12-15T00:00:00Z', ...patch });
+
+test('date arithmetic is calendar-based across month/year/leap-day boundaries', () => {
+  assert.equal(addDays('2026-12-31', 1), '2027-01-01');
+  assert.equal(addDays('2028-02-28', 1), '2028-02-29');
+  assert.equal(validDate('2026-02-29'), false);
+  assert.equal(validDate('2101-01-01'), false);
+});
+test('validation accepts unscheduled tasks and requires a complete, ordered date pair', () => {
+  assert.equal(validateTask(input).title, '原稿を仕上げる');
+  for (const patch of [{title:' '}, {start_date:'2026-12-15'}, {start_date:'2026-12-16',end_date:'2026-12-15'}, {start_date:'2026-02-30',end_date:'2026-03-01'}]) assert.throws(() => validateTask({...input,...patch}));
+});
+test('moving preserves duration and resizing cannot invert a task period', () => {
+  const dates = {start_date:'2026-12-15',end_date:'2026-12-17'};
+  assert.deepEqual(moveTaskDates(dates, 3, 'move'), {start_date:'2026-12-18',end_date:'2026-12-20'});
+  assert.deepEqual(moveTaskDates(dates, 20, 'start'), {start_date:'2026-12-17',end_date:'2026-12-17'});
+  assert.deepEqual(moveTaskDates(dates, -20, 'end'), {start_date:'2026-12-15',end_date:'2026-12-15'});
+});
+test('timeline uses inclusive ends, clips crossing bars and retains last-day tasks', () => {
+  assert.deepEqual(timelineSpan({start_date:'2026-12-15',end_date:'2026-12-15'}, '2026-12-15', 7), {left:0,width:1,clippedStart:false,clippedEnd:false});
+  assert.deepEqual(timelineSpan({start_date:'2026-12-10',end_date:'2026-12-30'}, '2026-12-15', 7), {left:0,width:7,clippedStart:true,clippedEnd:true});
+  assert.equal(timelineSpan({start_date:'2026-12-14',end_date:'2026-12-14'}, '2026-12-15', 7), null);
+  assert.equal(timelineSpan({start_date:'2026-12-21',end_date:'2026-12-21'}, '2026-12-15', 7).left, 6);
+});
+test('filtering a grandchild retains its ancestors as context', () => {
+  const tasks = [task('1'),task('2','1'),task('3','2'),task('4')];
+  const tree = buildTaskTree(tasks,new Set(['3']),new Set());
+  assert.deepEqual(tree.map(r=>[r.task.id,r.depth,r.context]), [['1',0,true],['2',1,true],['3',2,false]]);
+});
+test('collapse hides a full subtree, and descendant checks prevent reparent cycles', () => {
+  const tasks = [task('1'),task('2','1'),task('3','2'),task('4')];
+  assert.deepEqual(buildTaskTree(tasks,new Set(tasks.map(t=>t.id)),new Set(['1'])).map(r=>r.task.id), ['1','4']);
+  assert.deepEqual([...descendantIds(tasks,'1')].sort(), ['1','2','3']);
+});

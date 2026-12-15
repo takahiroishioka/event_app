@@ -1,0 +1,281 @@
+"use client";
+
+import Link from "next/link";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { useRouter } from "next/navigation";
+import { ArrowLeft, ArrowRight, CalendarDays, Check, ChevronDown, ChevronRight, Circle, GitBranch, LayoutList, ListTodo, Plus, RefreshCw, Search, SlidersHorizontal, Trash2, X } from "lucide-react";
+import { createClient } from "@/lib/supabase/client";
+import { addDays, buildTaskTree, dayNumber, descendantIds, moveTaskDates, TASK_COLUMNS, TASK_PRIORITIES, TASK_STATUSES, taskToInput, timelineSpan, todayInJapan, validateTask, type ManagedTask, type TaskInput, type TaskPriority, type TaskStatus } from "@/lib/task-manager";
+import s from "./task-manager.module.css";
+
+const TABLE = "task_manager_tasks";
+const SQL_URL = "https://github.com/takahiroishioka/event_app/blob/main/supabase/migrations/20261215090000_create_personal_task_manager.sql";
+const emptyInput = (): TaskInput => ({ parent_id: null, title: "", project: "", status: "todo", priority: "medium", start_date: null, end_date: null, notes: "" });
+const statusClass = (status: TaskStatus) => s[status];
+const friendlyError = (error: unknown) => {
+  const e = error as { code?: string; message?: string };
+  if (e.code === "42P01" || e.code === "PGRST205") return "初期設定が必要です。専用SQLを既存SupabaseのSQL Editorで実行してください。";
+  if (e.code === "23503") return "子タスクが残っているため削除できません。子タスクを移動・削除してから操作してください。";
+  return e.message || "保存できませんでした。通信状況を確認して、一覧を更新してください。";
+};
+type DragMode = "move" | "start" | "end";
+type DragState = { task: ManagedTask; mode: DragMode; x: number; delta: number; pointerId: number };
+
+export default function TaskManager() {
+  const router = useRouter();
+  const [tasks, setTasks] = useState<ManagedTask[]>([]);
+  const taskRef = useRef<ManagedTask[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [connected, setConnected] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [view, setView] = useState<"table" | "timeline">("table");
+  const [search, setSearch] = useState("");
+  const [filter, setFilter] = useState("all");
+  const [project, setProject] = useState("");
+  const [sort, setSort] = useState<"manual" | "date" | "priority">("manual");
+  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  const [zoom, setZoom] = useState<"week" | "month" | "quarter">("month");
+  const [rangeStart, setRangeStart] = useState(() => addDays(todayInJapan(), -7));
+  const [drag, setDrag] = useState<DragState | null>(null);
+  const dragRef = useRef<DragState | null>(null);
+  const [saving, setSaving] = useState<Set<string>>(new Set());
+  const busy = useRef(new Set<string>());
+  const generation = useRef(0);
+  const [editor, setEditor] = useState<{ task: ManagedTask | null; id: string } | null>(null);
+  const [draft, setDraft] = useState<TaskInput>(emptyInput);
+  const [formError, setFormError] = useState("");
+  const [formBusy, setFormBusy] = useState(false);
+  const formBusyRef = useRef(false);
+  const [deleteConfirm, setDeleteConfirm] = useState(false);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const editorTrigger = useRef<HTMLElement | null>(null);
+  const today = todayInJapan();
+  const rangeDays = zoom === "week" ? 28 : zoom === "month" ? 56 : 112;
+  const cellWidth = zoom === "week" ? 48 : zoom === "month" ? 32 : 18;
+  const install = useCallback((rows: ManagedTask[]) => { taskRef.current = rows; setTasks(rows); }, []);
+
+  const load = useCallback(async () => {
+    if (busy.current.size || formBusyRef.current) return;
+    const version = ++generation.current;
+    setLoading(true); setError("");
+    try {
+      const db = createClient();
+      const { data: { user }, error: authError } = await db.auth.getUser();
+      if (!user || authError) { router.replace("/login?redirect=/task-manager"); return; }
+      const all: ManagedTask[] = [];
+      for (let offset = 0; ; offset += 500) {
+        const { data, error: dbError } = await db.from(TABLE).select(TASK_COLUMNS).eq("owner_id", user.id).order("created_at").order("id").range(offset, offset + 499);
+        if (dbError) throw dbError;
+        all.push(...(data as ManagedTask[]));
+        if (data.length < 500) break;
+      }
+      if (version !== generation.current) return;
+      install(all); setConnected(true);
+    } catch (e) { if (version === generation.current) { setError(friendlyError(e)); setConnected(false); } }
+    finally { if (version === generation.current) setLoading(false); }
+  }, [install, router]);
+  useEffect(() => { const timer = window.setTimeout(() => void load(), 0); return () => window.clearTimeout(timer); }, [load]);
+  useEffect(() => { if (!notice) return; const timer = window.setTimeout(() => setNotice(""), 5000); return () => window.clearTimeout(timer); }, [notice]);
+  useEffect(() => {
+    const warn = (event: BeforeUnloadEvent) => { if (busy.current.size || formBusyRef.current) event.preventDefault(); };
+    window.addEventListener("beforeunload", warn); return () => window.removeEventListener("beforeunload", warn);
+  }, []);
+
+  const savePatch = useCallback(async (id: string, patch: Partial<TaskInput>) => {
+    if (busy.current.has(id)) return false;
+    const old = taskRef.current.find(t => t.id === id);
+    if (!old) return false;
+    let values: TaskInput;
+    try { values = validateTask({ ...taskToInput(old), ...patch }); }
+    catch (e) { setError(friendlyError(e)); return false; }
+    busy.current.add(id); setSaving(new Set(busy.current)); setError("");
+    generation.current++; setLoading(false);
+    install(taskRef.current.map(t => t.id === id ? { ...t, ...values } : t));
+    try {
+      const { data, error: dbError } = await createClient().from(TABLE).update(values).eq("id", id).eq("updated_at", old.updated_at).select(TASK_COLUMNS).maybeSingle();
+      if (dbError) throw dbError;
+      if (!data) throw new Error("別の画面で更新されています。入力内容を控えて一覧を更新し、編集し直してください。");
+      install(taskRef.current.map(t => t.id === id ? data as ManagedTask : t));
+      return true;
+    } catch (e) { install(taskRef.current.map(t => t.id === id ? old : t)); setError(friendlyError(e)); return false; }
+    finally { busy.current.delete(id); setSaving(new Set(busy.current)); }
+  }, [install]);
+
+  const openEditor = (task: ManagedTask | null = null, parent: ManagedTask | null = null) => {
+    if (!connected || loading || formBusyRef.current || (task && busy.current.has(task.id))) return;
+    editorTrigger.current = document.activeElement as HTMLElement;
+    setEditor({ task, id: task?.id || crypto.randomUUID() });
+    setDraft(task ? taskToInput(task) : { ...emptyInput(), parent_id: parent?.id || null, project: parent?.project || "" });
+    setFormError(""); setDeleteConfirm(false); dialog.current?.showModal();
+  };
+  const closeEditor = () => { if (formBusyRef.current) return; dialog.current?.close(); setEditor(null); editorTrigger.current?.focus(); };
+  const submit = async (event: FormEvent) => {
+    event.preventDefault(); if (!editor || formBusyRef.current) return;
+    setFormError("");
+    formBusyRef.current = true; setFormBusy(true);
+    try {
+      const input = validateTask(draft);
+      const excluded = descendantIds(taskRef.current, editor.id);
+      if (input.parent_id && excluded.has(input.parent_id)) throw new Error("自分自身や子タスクを親にすることはできません。");
+      let result: ManagedTask;
+      const db = createClient();
+      if (editor.task) {
+        const { data, error: dbError } = await db.from(TABLE).update(input).eq("id", editor.id).eq("updated_at", editor.task.updated_at).select(TASK_COLUMNS).maybeSingle();
+        if (dbError) throw dbError;
+        if (!data) throw new Error("別の画面で更新されています。入力内容を控えてから一覧を更新してください。");
+        result = data as ManagedTask;
+      } else {
+        const { data, error: dbError } = await db.from(TABLE).insert({ id: editor.id, ...input }).select(TASK_COLUMNS).single();
+        if (dbError) {
+          if (dbError.code === "23505") throw new Error("登録が完了している可能性があります。画面を閉じて一覧を更新してください。");
+          throw dbError;
+        }
+        result = data as ManagedTask;
+      }
+      generation.current++;
+      install(editor.task ? taskRef.current.map(t => t.id === result.id ? result : t) : [...taskRef.current, result]);
+      if (result.parent_id) setCollapsed(prev => { const next = new Set(prev); next.delete(result.parent_id!); return next; });
+      setSearch(""); setFilter("all"); setProject("");
+      setNotice(editor.task ? "変更を保存しました" : input.parent_id ? "子タスクを追加しました" : "タスクを追加しました");
+      dialog.current?.close(); setEditor(null); editorTrigger.current?.focus();
+    } catch (e) { setFormError(friendlyError(e)); }
+    finally { formBusyRef.current = false; setFormBusy(false); }
+  };
+  const deleteTask = async () => {
+    if (!editor?.task || formBusyRef.current) return;
+    if (taskRef.current.some(t => t.parent_id === editor.id)) { setFormError("子タスクを先に移動・削除してください。"); return; }
+    if (!deleteConfirm) { setDeleteConfirm(true); return; }
+    formBusyRef.current = true; setFormBusy(true); setFormError("");
+    try {
+      const { data, error: dbError } = await createClient().from(TABLE).delete().eq("id", editor.id).eq("updated_at", editor.task.updated_at).select("id");
+      if (dbError) throw dbError;
+      if (!data?.length) throw new Error("別の画面で更新・削除されています。一覧を更新してください。");
+      install(taskRef.current.filter(t => t.id !== editor.id)); dialog.current?.close(); setEditor(null); setNotice("タスクを削除しました");
+    } catch (e) { setFormError(friendlyError(e)); }
+    finally { formBusyRef.current = false; setFormBusy(false); }
+  };
+
+  const projects = useMemo(() => [...new Set(tasks.map(t => t.project).filter(Boolean))].sort(), [tasks]);
+  const matches = useMemo(() => new Set(tasks.filter(t => {
+    const term = search.trim().normalize("NFKC").toLocaleLowerCase("ja-JP");
+    return (!term || `${t.title} ${t.project} ${t.notes}`.normalize("NFKC").toLocaleLowerCase("ja-JP").includes(term)) && (!project || t.project === project) && (filter === "all" || (filter === "active" ? t.status !== "done" : filter === "overdue" ? t.status !== "done" && Boolean(t.end_date && t.end_date < today) : t.status === filter));
+  }).map(t => t.id)), [tasks, search, project, filter, today]);
+  const tree = useMemo(() => buildTaskTree(tasks, matches, search || filter !== "all" || project ? new Set() : collapsed, sort), [tasks, matches, collapsed, sort, search, filter, project]);
+  const children = useMemo(() => {
+    const map = new Map<string, ManagedTask[]>();
+    for (const task of tasks) if (task.parent_id) map.set(task.parent_id, [...(map.get(task.parent_id) || []), task]);
+    return map;
+  }, [tasks]);
+  const toggleCollapse = (id: string) => setCollapsed(prev => { const next = new Set(prev); if (next.has(id)) next.delete(id); else next.add(id); return next; });
+  const hiddenChildren = (id: string) => collapsed.has(id) && !search && filter === "all" && !project;
+  const completed = tasks.filter(t => t.status === "done").length;
+  const excludedParents = editor ? descendantIds(tasks, editor.id) : new Set<string>();
+  const parentOptions = tasks.filter(t => !excludedParents.has(t.id));
+  const days = Array.from({ length: rangeDays }, (_, i) => addDays(rangeStart, i));
+  const todayIndex = dayNumber(today) - dayNumber(rangeStart);
+  const scheduledRows = tree.filter(row => row.task.start_date && row.task.end_date);
+  const unscheduledRows = tree.filter(row => !row.task.start_date);
+
+  const beginDrag = (event: ReactPointerEvent<HTMLButtonElement>, task: ManagedTask, mode: DragMode) => {
+    if (event.button !== 0 || busy.current.has(task.id) || loading || editor || event.isPrimary === false) return;
+    event.preventDefault(); event.currentTarget.setPointerCapture(event.pointerId);
+    const next = { task, mode, x: event.clientX, delta: 0, pointerId: event.pointerId };
+    dragRef.current = next; setDrag(next);
+  };
+  const updateDrag = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    const current = dragRef.current; if (!current || event.pointerId !== current.pointerId) return;
+    const next = { ...current, delta: Math.round((event.clientX - current.x) / cellWidth) };
+    dragRef.current = next; setDrag(next);
+  };
+  const endDrag = (event: ReactPointerEvent<HTMLButtonElement>, cancelled = false) => {
+    const current = dragRef.current; if (!current || event.pointerId !== current.pointerId) return;
+    dragRef.current = null; setDrag(null);
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+    if (cancelled) return;
+    if (current.delta === 0) { if (current.mode === "move") openEditor(current.task); return; }
+    try { void savePatch(current.task.id, moveTaskDates(current.task, current.delta, current.mode)); }
+    catch (e) { setError(friendlyError(e)); }
+  };
+  const loseCapture = () => { dragRef.current = null; setDrag(null); };
+  const keyboardMove = (event: React.KeyboardEvent<HTMLButtonElement>, task: ManagedTask, mode: DragMode) => {
+    if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+      event.preventDefault();
+      try { void savePatch(task.id, moveTaskDates(task, event.key === "ArrowLeft" ? -1 : 1, mode)); }
+      catch (e) { setError(friendlyError(e)); }
+    } else if (event.key === "Enter" || event.key === " ") { event.preventDefault(); openEditor(task); }
+  };
+
+  const renderName = (task: ManagedTask, depth: number, context: boolean) => {
+    const kids = children.get(task.id) || [];
+    const doneKids = kids.filter(t => t.status === "done").length;
+    return <div className={`${s.taskName} ${context ? s.context : ""}`} style={{ paddingLeft: 12 + Math.min(depth, 8) * 20 }}>
+      <button type="button" className={s.disclosure} disabled={!kids.length} onClick={() => toggleCollapse(task.id)} aria-label={`${task.title}の子タスクを${hiddenChildren(task.id) ? "展開" : "折りたたみ"}`} aria-expanded={kids.length ? !hiddenChildren(task.id) : undefined}>{kids.length ? hiddenChildren(task.id) ? <ChevronRight size={14} /> : <ChevronDown size={14} /> : <span />}</button>
+      <button type="button" className={`${s.checkButton} ${task.status === "done" ? s.checked : ""}`} disabled={saving.has(task.id)} aria-label={`${task.title}を${task.status === "done" ? "未着手" : "完了"}にする`} onClick={() => void savePatch(task.id, { status: task.status === "done" ? "todo" : "done" })}>{task.status === "done" ? <Check size={12} /> : <Circle size={14} />}</button>
+      <button type="button" className={`${s.nameButton} ${task.status === "done" ? s.strike : ""}`} onClick={() => openEditor(task)} title={task.title}>{task.title}</button>
+      {kids.length > 0 && <span className={s.childProgress} title={`子タスク ${kids.length}件中${doneKids}件完了`}><GitBranch size={11} />{doneKids}/{kids.length}</span>}
+      <button type="button" className={s.addChild} onClick={() => openEditor(null, task)} aria-label={`${task.title}に子タスクを追加`}><Plus size={14} /></button>
+    </div>;
+  };
+
+  return <main className={s.page}>
+    <aside className={s.sidebar}><Link href="/task-manager" className={s.brand}><span><ListTodo size={20} /></span>Taskspace<span className={s.brandDot}>.</span></Link><div className={s.workspaceLabel}>PERSONAL WORKSPACE</div><button className={s.navActive} onClick={() => { setFilter("all"); setSearch(""); setProject(""); }}><LayoutList size={16} />すべてのタスク<span>{tasks.length}</span></button><button className={s.navItem} onClick={() => setFilter("active")}><Circle size={15} />未完了</button><button className={s.navItem} onClick={() => setFilter("overdue")}><CalendarDays size={15} />期限超過</button><div className={s.sidebarNote}><GitBranch size={17} /><p>大きな目標を、<br />小さな一歩に。</p><span>親子タスクで、やることを整理。</span></div><div className={s.sidebarBottom}><Link href="/mypage"><ArrowLeft size={13} />マイページに戻る</Link><span>既存のイベント用タスクとは別管理</span></div></aside>
+    <div className={s.content}><header className={s.topbar}><span>プライベート <span>/</span> タスク管理</span><span className={s.syncState}>{saving.size || formBusy ? "保存中…" : connected ? "Supabaseに保存" : "接続待ち"}<span className={connected ? s.liveDot : s.offDot} /></span></header>
+    <div className={s.main}><div className={s.heading}><div><p className={s.eyebrow}>MAKE ROOM FOR WHAT MATTERS</p><h1>タスクと、その先へ<span>。</span></h1><p className={s.subtitle}>一覧で整理。タイムラインで、見通しを。</p></div><button type="button" className={s.primary} disabled={!connected || loading} onClick={() => openEditor()}><Plus size={17} />新規タスク</button></div>
+    <div className={s.overview}><div><span className={s.overviewIcon}><ListTodo size={17} /></span><span>すべてのタスク</span><strong>{tasks.length}</strong></div><div><span className={`${s.overviewIcon} ${s.blue}`}><Circle size={16} /></span><span>進行中</span><strong>{tasks.filter(t => t.status === "doing").length}</strong></div><div><span className={`${s.overviewIcon} ${s.green}`}><Check size={17} /></span><span>完了</span><strong>{completed}</strong></div><div className={s.progressSummary}><span>{tasks.length ? Math.round(completed / tasks.length * 100) : 0}% completed</span><div className={s.progressTrack}><div style={{ width: `${tasks.length ? completed / tasks.length * 100 : 0}%` }} /></div></div></div>
+    {error && <div className={s.error} role="alert">{error}<a href={SQL_URL} target="_blank" rel="noopener noreferrer">初期設定SQLを開く</a></div>}
+    <section className={s.workspace} aria-label="タスクデータベース"><div className={s.viewbar}><div className={s.tabs} role="group" aria-label="表示切り替え"><button aria-pressed={view === "table"} className={view === "table" ? s.activeTab : ""} onClick={() => setView("table")}><LayoutList size={16} />データベース</button><button aria-pressed={view === "timeline"} className={view === "timeline" ? s.activeTab : ""} onClick={() => setView("timeline")}><CalendarDays size={16} />タイムライン</button></div><button className={s.refresh} onClick={() => void load()} disabled={loading || saving.size > 0 || formBusy}><RefreshCw size={14} />更新</button></div>
+    <div className={s.toolbar}><label className={s.search}><Search size={15} /><input value={search} onChange={e => setSearch(e.target.value)} placeholder="タスク・プロジェクトを検索" aria-label="タスク・プロジェクト・メモを検索" /></label><div className={s.filters}><SlidersHorizontal size={14} /><select aria-label="ステータスで絞り込み" value={filter} onChange={e => setFilter(e.target.value)}><option value="all">すべてのステータス</option><option value="active">未完了</option><option value="overdue">期限超過</option>{Object.entries(TASK_STATUSES).map(([key, text]) => <option key={key} value={key}>{text}</option>)}</select><select aria-label="プロジェクトで絞り込み" value={project} onChange={e => setProject(e.target.value)}><option value="">すべてのプロジェクト</option>{projects.map(p => <option key={p}>{p}</option>)}</select><select aria-label="並び順" value={sort} onChange={e => setSort(e.target.value as typeof sort)}><option value="manual">作成順</option><option value="date">開始日順</option><option value="priority">優先度順</option></select></div></div>
+    {loading ? <div className={s.empty}><RefreshCw size={25} /><h2>タスクを読み込んでいます</h2></div> : tree.length === 0 ? <div className={s.empty}><span className={s.emptyIcon}><ListTodo size={30} /></span><h2>{!connected ? "ワークスペースの接続待ちです" : tasks.length ? "条件に合うタスクがありません" : "最初の一歩を、ここから。"}</h2><p>{!connected ? "上のメッセージを確認して、設定後に更新してください。" : tasks.length ? "検索条件やフィルターを変更してください。" : "タスクを追加して、必要なら子タスクへ分解しましょう。"}</p>{connected && <button className={s.secondary} onClick={() => tasks.length ? (setSearch(""), setProject(""), setFilter("all")) : openEditor()}>{tasks.length ? "絞り込みを解除" : "タスクを追加する"}<Plus size={15} /></button>}</div> : view === "table" ? <div className={s.tableScroll}><table className={s.table}><thead><tr><th>タスク名 <span>{matches.size}</span></th><th>ステータス</th><th>優先度</th><th>開始日</th><th>終了日</th><th>プロジェクト</th><th><span className={s.srOnly}>詳細</span></th></tr></thead><tbody>{tree.map(({ task, depth, context }) => <tr key={task.id} aria-busy={saving.has(task.id)} className={task.end_date && task.end_date < today && task.status !== "done" ? s.overdueRow : ""}><td>{renderName(task, depth, context)}</td><td><select className={`${s.status} ${statusClass(task.status)}`} aria-label={`${task.title}のステータス`} value={task.status} disabled={saving.has(task.id)} onChange={e => void savePatch(task.id, { status: e.target.value as TaskStatus })}>{Object.entries(TASK_STATUSES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></td><td><select className={`${s.priority} ${s[task.priority]}`} aria-label={`${task.title}の優先度`} value={task.priority} disabled={saving.has(task.id)} onChange={e => void savePatch(task.id, { priority: e.target.value as TaskPriority })}>{Object.entries(TASK_PRIORITIES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></td><td><button className={s.dateCell} onClick={() => openEditor(task)}>{task.start_date?.replaceAll("-", "/") || "日付を設定"}</button></td><td><button className={s.dateCell} onClick={() => openEditor(task)}>{task.end_date?.replaceAll("-", "/") || "—"}</button></td><td><InlineText value={task.project} label={`${task.title}のプロジェクト`} placeholder="未分類" disabled={saving.has(task.id)} onSave={value => void savePatch(task.id, { project: value })} /></td><td><button className={s.detailButton} aria-label={`${task.title}の詳細を開く`} onClick={() => openEditor(task)}><ArrowRight size={15} /></button></td></tr>)}</tbody></table></div> : <>
+    <div className={s.timelineToolbar}><div><button aria-label="前の期間" onClick={() => setRangeStart(addDays(rangeStart, -Math.floor(rangeDays / 2)))}><ChevronRight className={s.flip} size={16} /></button><strong>{rangeStart.replaceAll("-", "/")} <span>—</span> {addDays(rangeStart, rangeDays - 1).replaceAll("-", "/")}</strong><button aria-label="次の期間" onClick={() => setRangeStart(addDays(rangeStart, Math.floor(rangeDays / 2)))}><ChevronRight size={16} /></button><button onClick={() => setRangeStart(addDays(today, -7))}>今日</button></div><select aria-label="タイムラインの表示幅" value={zoom} onChange={e => setZoom(e.target.value as typeof zoom)}><option value="week">週 · 4週間</option><option value="month">月 · 8週間</option><option value="quarter">四半期 · 16週間</option></select></div>
+    <div className={s.timelineScroll}><div className={s.timeline} style={{ "--day-width": `${cellWidth}px`, "--chart-width": `${rangeDays * cellWidth}px` } as CSSProperties}><div className={s.timelineHeader}><div className={s.stickyLabel}>タスク / 子タスク</div><div className={s.days}>{days.map(day => <div key={day} className={`${s.day} ${new Date(`${day}T00:00:00Z`).getUTCDay() % 6 === 0 ? s.weekend : ""} ${day === today ? s.today : ""}`} style={{ width: cellWidth }}>{day.endsWith("-01") || day === rangeStart ? <span>{Number(day.slice(5, 7))}月</span> : <span />}{cellWidth >= 30 ? <strong>{Number(day.slice(8))}</strong> : Number(day.slice(8)) % 7 === 1 ? <strong>{Number(day.slice(8))}</strong> : null}</div>)}</div></div>
+    {scheduledRows.map(({ task, depth, context }) => {
+      let current = task;
+      if (drag?.task.id === task.id) { try { current = { ...task, ...moveTaskDates(task, drag.delta, drag.mode) }; } catch { /* Keep last valid dates. */ } }
+      const span = timelineSpan(current, rangeStart, rangeDays);
+      return <div className={s.timelineRow} key={task.id}><div className={s.stickyLabel}>{renderName(task, depth, context)}</div><div className={s.track}>{todayIndex >= 0 && todayIndex < rangeDays && <div className={s.todayLine} style={{ left: (todayIndex + 0.5) * cellWidth }} />}{span ? <TimelineBar task={task} display={current} span={span} cellWidth={cellWidth} moving={drag?.task.id === task.id} disabled={saving.has(task.id)} onBegin={beginDrag} onMove={updateDrag} onEnd={endDrag} onLost={loseCapture} onKeyboard={keyboardMove} /> : <button className={s.outOfRange} onClick={() => setRangeStart(addDays(task.start_date!, -3))}>表示期間外 · 日程へ移動 <ArrowRight size={12} /></button>}</div></div>;
+    })}{scheduledRows.length === 0 && <div className={s.noSchedule}>日程を設定したタスクがここに表示されます。</div>}</div></div>
+    <div className={s.timelineHint}>バーをドラッグして移動、両端をドラッグして期間変更。選択後の左右キーでも1日ずつ調整できます。</div>
+    {unscheduledRows.length > 0 && <div className={s.unscheduled}><h3>日程未設定 <span>{unscheduledRows.length}</span></h3>{unscheduledRows.map(({ task, depth, context }) => <div key={task.id}>{renderName(task, depth, context)}<button onClick={() => openEditor(task)}><CalendarDays size={13} />日程を設定</button></div>)}</div>}
+    </>}
+    {connected && !loading && tree.length > 0 && <button className={s.addRow} onClick={() => openEditor()}><Plus size={15} />新規タスクを追加</button>}
+    <div className={s.workspaceFooter}><span>{matches.size}件{tasks.some(t => t.parent_id) ? " · 子タスクを含む" : ""}</span><span>DBとタイムラインは同じデータに同期</span></div></section>
+    <footer className={s.footer}>Taskspace <span>自分のペースで、ひとつずつ。</span></footer></div></div>
+
+    <dialog ref={dialog} className={s.dialog} aria-labelledby="task-editor-title" onCancel={event => { if (formBusyRef.current) event.preventDefault(); else setEditor(null); }}>
+      <form onSubmit={submit}><header className={s.editorHeader}><div><p className={s.eyebrow}>{draft.parent_id ? "SUBTASK DETAILS" : "TASK DETAILS"}</p><h2 id="task-editor-title">{editor?.task ? "タスクを編集" : draft.parent_id ? "子タスクを追加" : "新しいタスク"}</h2></div><button type="button" aria-label="閉じる" disabled={formBusy} onClick={closeEditor}><X size={20} /></button></header>
+      <div className={s.editorBody}><label className={s.field}>タスク名 <span>必須</span><input autoFocus required maxLength={200} value={draft.title} onChange={e => setDraft({ ...draft, title: e.target.value })} disabled={formBusy} placeholder="次の一歩を書いてみましょう" /></label>
+      <div className={s.formGrid}><label className={s.field}>ステータス<select disabled={formBusy} value={draft.status} onChange={e => setDraft({ ...draft, status: e.target.value as TaskStatus })}>{Object.entries(TASK_STATUSES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label><label className={s.field}>優先度<select disabled={formBusy} value={draft.priority} onChange={e => setDraft({ ...draft, priority: e.target.value as TaskPriority })}>{Object.entries(TASK_PRIORITIES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label></div>
+      <div className={s.formGrid}><label className={s.field}>開始日<input type="date" min="2000-01-01" max="2100-12-31" disabled={formBusy} value={draft.start_date || ""} onChange={e => setDraft({ ...draft, start_date: e.target.value || null, end_date: draft.end_date || e.target.value || null })} /></label><label className={s.field}>終了日<input type="date" min={draft.start_date || "2000-01-01"} max="2100-12-31" disabled={formBusy} value={draft.end_date || ""} onChange={e => setDraft({ ...draft, end_date: e.target.value || null, start_date: draft.start_date || e.target.value || null })} /></label></div><button type="button" className={s.clearDates} disabled={formBusy} onClick={() => setDraft({ ...draft, start_date: null, end_date: null })}>日程を未設定にする</button>
+      <label className={s.field}>プロジェクト<input list="task-manager-projects" maxLength={100} value={draft.project} disabled={formBusy} onChange={e => setDraft({ ...draft, project: e.target.value })} placeholder="例：Webサイト制作" /></label><datalist id="task-manager-projects">{projects.map(p => <option key={p}>{p}</option>)}</datalist>
+      <label className={s.field}>親タスク<select disabled={formBusy} value={draft.parent_id || ""} onChange={e => setDraft({ ...draft, parent_id: e.target.value || null })}><option value="">なし（独立したタスク）</option>{parentOptions.map(t => <option key={t.id} value={t.id}>{t.title}</option>)}</select></label>
+      <label className={s.field}>メモ<textarea rows={4} maxLength={10000} disabled={formBusy} value={draft.notes} onChange={e => setDraft({ ...draft, notes: e.target.value })} placeholder="進め方、参考リンク、気づいたこと…" /></label>
+      {editor?.task && <div className={s.childSection}><h3><GitBranch size={15} />子タスク <span>{(children.get(editor.id) || []).filter(t => t.status === "done").length} / {(children.get(editor.id) || []).length} 完了</span></h3>{(children.get(editor.id) || []).map(child => <button type="button" key={child.id} disabled={formBusy} onClick={() => openEditor(child)}><span className={`${s.miniStatus} ${statusClass(child.status)}`}>{TASK_STATUSES[child.status]}</span>{child.title}<ChevronRight size={14} /></button>)}<button type="button" className={s.childAdd} disabled={formBusy} onClick={() => openEditor(null, editor.task)}><Plus size={14} />子タスクに分解する</button></div>}
+      {formError && <p className={s.formError} role="alert">{formError}</p>}
+      </div><footer className={s.editorFooter}>{editor?.task && <button type="button" className={s.delete} disabled={formBusy || Boolean(children.get(editor.id)?.length)} onClick={() => void deleteTask()}><Trash2 size={14} />{deleteConfirm ? "削除を確定" : "削除"}</button>}<div><button type="button" className={s.secondary} disabled={formBusy} onClick={closeEditor}>キャンセル</button><button type="submit" className={s.primary} disabled={formBusy}>{formBusy ? "保存中…" : "保存する"}</button></div></footer></form>
+    </dialog>
+    {notice && <div className={s.toast} role="status"><Check size={16} />{notice}</div>}
+  </main>;
+}
+
+function TimelineBar({ task, display, span, cellWidth, moving, disabled, onBegin, onMove, onEnd, onLost, onKeyboard }: {
+  task: ManagedTask; display: ManagedTask; span: NonNullable<ReturnType<typeof timelineSpan>>; cellWidth: number; moving: boolean; disabled: boolean;
+  onBegin: (event: ReactPointerEvent<HTMLButtonElement>, task: ManagedTask, mode: DragMode) => void;
+  onMove: (event: ReactPointerEvent<HTMLButtonElement>) => void;
+  onEnd: (event: ReactPointerEvent<HTMLButtonElement>, cancelled?: boolean) => void;
+  onLost: () => void;
+  onKeyboard: (event: React.KeyboardEvent<HTMLButtonElement>, task: ManagedTask, mode: DragMode) => void;
+}) {
+  return <div className={`${s.bar} ${statusClass(task.status)} ${moving ? s.dragging : ""}`} style={{ left: span.left * cellWidth + 3, width: Math.max(span.width * cellWidth - 6, 10) }}>
+    <button className={s.barBody} disabled={disabled} onPointerDown={e => onBegin(e, task, "move")} onPointerMove={onMove} onPointerUp={e => onEnd(e)} onPointerCancel={e => onEnd(e, true)} onLostPointerCapture={onLost} onKeyDown={e => onKeyboard(e, task, "move")} aria-label={`${task.title}：${display.start_date}〜${display.end_date}。左右キーで1日移動、Enterで編集`} title={`${task.title} · ${display.start_date} → ${display.end_date}`}>{span.clippedStart ? "‹ " : ""}{task.title}{span.clippedEnd ? " ›" : ""}</button>
+    {!span.clippedStart && <button className={`${s.handle} ${s.handleStart}`} disabled={disabled} onPointerDown={e => onBegin(e, task, "start")} onPointerMove={onMove} onPointerUp={e => onEnd(e)} onPointerCancel={e => onEnd(e, true)} onLostPointerCapture={onLost} onKeyDown={e => onKeyboard(e, task, "start")} aria-label={`${task.title}の開始日を変更`} />}
+    {!span.clippedEnd && <button className={`${s.handle} ${s.handleEnd}`} disabled={disabled} onPointerDown={e => onBegin(e, task, "end")} onPointerMove={onMove} onPointerUp={e => onEnd(e)} onPointerCancel={e => onEnd(e, true)} onLostPointerCapture={onLost} onKeyDown={e => onKeyboard(e, task, "end")} aria-label={`${task.title}の終了日を変更`} />}
+  </div>;
+}
+
+function InlineText({ value, label, placeholder, disabled, onSave }: { value: string; label: string; placeholder: string; disabled: boolean; onSave: (value: string) => void }) {
+  const [draft, setDraft] = useState(value);
+  const [focused, setFocused] = useState(false);
+  const cancelled = useRef(false);
+  return <input className={s.inlineInput} aria-label={label} maxLength={100} placeholder={placeholder} disabled={disabled} value={focused ? draft : value} onFocus={() => { cancelled.current = false; setFocused(true); setDraft(value); }} onChange={e => setDraft(e.target.value)} onBlur={() => { setFocused(false); if (!cancelled.current && draft.trim() !== value) onSave(draft); }} onKeyDown={e => { if (e.key === "Enter") e.currentTarget.blur(); if (e.key === "Escape") { cancelled.current = true; setDraft(value); setFocused(false); e.currentTarget.blur(); } }} />;
+}
