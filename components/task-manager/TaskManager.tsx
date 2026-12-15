@@ -240,7 +240,7 @@ export default function TaskManager({ space, spaces, isAdmin = false }: { space:
     return groups;
   }, [tasks]);
   const moveRow = async (id: string, target: string, before: boolean) => {
-    if (id === target || reorderBusyRef.current || busy.current.size || formBusyRef.current || sort !== "manual") return;
+    if (!ownWorkspace || id === target || reorderBusyRef.current || busy.current.size || formBusyRef.current || sort !== "manual") return;
     reorderBusyRef.current = true; setReorderBusy(true); setError(""); setRowDrag(null); setRowDrop(null);
     try {
       const { data, error: rpcError } = await createClient().rpc("move_task_manager_task", { p_task_id: id, p_target_id: target, p_before: before }).select(TASK_COLUMNS);
@@ -260,18 +260,19 @@ export default function TaskManager({ space, spaces, isAdmin = false }: { space:
   };
   const rowDragOver = (event: React.DragEvent, task: ManagedTask) => {
     const moving = tasks.find(value => value.id === rowDrag);
-    if (!moving || moving.id === task.id || moving.parent_id !== task.parent_id || reorderBusy || saving.size || sort !== "manual") return;
+    if (!ownWorkspace || !moving || moving.id === task.id || moving.parent_id !== task.parent_id || reorderBusy || saving.size || sort !== "manual") return;
     event.preventDefault(); event.dataTransfer.dropEffect = "move";
     const bounds = event.currentTarget.getBoundingClientRect();
     setRowDrop({ id: task.id, before: event.clientY < bounds.top + bounds.height / 2 });
   };
   const rowDropped = (event: React.DragEvent, task: ManagedTask) => {
-    event.preventDefault(); const id = event.dataTransfer.getData("application/x-taskspace-task") || rowDrag;
+    event.preventDefault(); if (!ownWorkspace) return; const id = event.dataTransfer.getData("application/x-taskspace-task") || rowDrag;
     const moving = tasks.find(value => value.id === id);
-    if (id && moving && moving.parent_id === task.parent_id) void moveRow(id, task.id, rowDrop?.before ?? true);
+    const bounds = event.currentTarget.getBoundingClientRect();
+    if (id && moving && moving.parent_id === task.parent_id) void moveRow(id, task.id, event.clientY < bounds.top + bounds.height / 2);
     setRowDrag(null); setRowDrop(null);
   };
-  const rowStyle = (task: ManagedTask, depth: number) => `${depth ? s.childRow : s.rootRow} ${(children.get(task.id)?.length || 0) > 0 ? s.parentRow : ""} ${rowDrop?.id === task.id ? rowDrop.before ? s.dropBefore : s.dropAfter : ""}`;
+  const rowStyle = (task: ManagedTask, depth: number) => `${depth ? s.childRow : s.rootRow} ${rowDrag === task.id ? s.rowDragging : ""} ${(children.get(task.id)?.length || 0) > 0 ? s.parentRow : ""} ${rowDrop?.id === task.id ? rowDrop.before ? s.dropBefore : s.dropAfter : ""}`;
   const toggleCollapse = (id: string) => setCollapsed(prev => { const next = new Set(prev); if (next.has(id)) next.delete(id); else next.add(id); return next; });
   const hiddenChildren = (id: string) => collapsed.has(id) && !search && filter === "all" && !project && !tagFilter;
   const excludedParents = editor ? descendantIds(tasks, editor.id) : new Set<string>();
@@ -318,8 +319,14 @@ export default function TaskManager({ space, spaces, isAdmin = false }: { space:
     const siblings = siblingOrder.get(task.parent_id) || [];
     const index = siblings.findIndex(value => value.id === task.id);
     const orderDisabled = !ownWorkspace || sort !== "manual" || loading || reorderBusy || saving.size > 0 || formBusy;
-    return <div className={`${s.taskName} ${context ? s.context : ""} ${kids.length ? s.parentName : ""} ${depth ? s.childName : ""}`} style={{ paddingLeft: 10 + Math.min(depth, 8) * 26 }}>
-      {view !== "vertical" && view !== "weekly" && <div className={s.rowOrder}><button type="button" className={s.rowGrip} draggable={!orderDisabled} disabled={orderDisabled} aria-label={`${task.title}の行をドラッグして並べ替え`} title="同じ親のタスク内で並べ替え（手動順）" onDragStart={event => { event.dataTransfer.setData("application/x-taskspace-task", task.id); event.dataTransfer.effectAllowed = "move"; setRowDrag(task.id); }} onDragEnd={() => { setRowDrag(null); setRowDrop(null); }}><GripVertical size={13} /></button><span className={s.rowArrows}><button type="button" disabled={orderDisabled || index === 0} aria-label={`${task.title}を上へ移動`} onClick={() => moveAdjacent(task, -1)}><ArrowUp size={10} /></button><button type="button" disabled={orderDisabled || index === siblings.length - 1} aria-label={`${task.title}を下へ移動`} onClick={() => moveAdjacent(task, 1)}><ArrowDown size={10} /></button></span></div>}
+    const startRowDrag = (event: React.DragEvent) => {
+      const target = event.target as HTMLElement;
+      if (orderDisabled || target.closest('select,input,textarea') || (target.closest('button') && !target.closest(`.${s.rowGrip},.${s.nameButton}`))) { event.preventDefault(); return; }
+      event.dataTransfer.setData("application/x-taskspace-task", task.id);
+      event.dataTransfer.effectAllowed = "move"; setRowDrag(task.id);
+    };
+    return <div draggable={!orderDisabled} onDragStart={startRowDrag} onDragEnd={() => { setRowDrag(null); setRowDrop(null); }} className={`${s.taskName} ${context ? s.context : ""} ${kids.length ? s.parentName : ""} ${depth ? s.childName : ""}`} style={{ paddingLeft: 10 + Math.min(depth, 8) * 26 }}>
+      {view !== "vertical" && view !== "weekly" && <div className={s.rowOrder}><button type="button" className={s.rowGrip} draggable={!orderDisabled} disabled={orderDisabled} aria-label={`${task.title}の行をドラッグして並べ替え`} title={sort === "manual" ? "ドラッグして行を並べ替え" : "並び順を「手動順」にするとドラッグできます"} onDragStart={startRowDrag} onDragEnd={() => { setRowDrag(null); setRowDrop(null); }}><GripVertical size={13} /></button><span className={s.rowArrows}><button type="button" disabled={orderDisabled || index === 0} aria-label={`${task.title}を上へ移動`} onClick={() => moveAdjacent(task, -1)}><ArrowUp size={10} /></button><button type="button" disabled={orderDisabled || index === siblings.length - 1} aria-label={`${task.title}を下へ移動`} onClick={() => moveAdjacent(task, 1)}><ArrowDown size={10} /></button></span></div>}
       <button type="button" className={s.disclosure} disabled={!kids.length} onClick={() => toggleCollapse(task.id)} aria-label={`${task.title}の子タスクを${hiddenChildren(task.id) ? "展開" : "折りたたみ"}`} aria-expanded={kids.length ? !hiddenChildren(task.id) : undefined}>{kids.length ? hiddenChildren(task.id) ? <ChevronRight size={14} /> : <ChevronDown size={14} /> : depth ? <CornerDownRight size={13} /> : <span />}</button>
       <button type="button" className={`${s.checkButton} ${task.status === "done" ? s.checked : ""}`} disabled={!canEditTask(task) || saving.has(task.id)} aria-label={`${task.title}を${task.status === "done" ? "未着手" : "完了"}にする`} onClick={() => void savePatch(task.id, { status: task.status === "done" ? "todo" : "done" })}>{task.status === "done" ? <Check size={12} /> : <Circle size={14} />}</button>
       <button type="button" className={`${s.nameButton} ${task.status === "done" ? s.strike : ""}`} onClick={() => openEditor(task)} title={task.title}>{task.title}</button>
@@ -353,7 +360,7 @@ export default function TaskManager({ space, spaces, isAdmin = false }: { space:
       const span = timelineSpan(current, rangeStart, rangeDays);
       return <div className={`${s.timelineRow} ${rowStyle(task, depth)}`} key={task.id} onDragOver={e => rowDragOver(e, task)} onDrop={e => rowDropped(e, task)}><div className={s.stickyLabel}>{renderName(task, depth, context)}</div><div className={s.track}>{todayIndex >= 0 && todayIndex < rangeDays && <div className={s.todayLine} style={{ left: (todayIndex + 0.5) * cellWidth }} />}{span ? <TimelineBar task={task} display={current} span={span} cellWidth={cellWidth} moving={drag?.task.id === task.id} disabled={!canEditTask(task) || saving.has(task.id)} onBegin={beginDrag} onMove={updateDrag} onEnd={endDrag} onLost={loseCapture} onKeyboard={keyboardMove} /> : <button className={s.outOfRange} onClick={() => setRangeStart(addDays(task.start_date!, -3))}>表示期間外 · 日程へ移動 <ArrowRight size={12} /></button>}</div></div>;
     })}{scheduledRows.length === 0 && <div className={s.noSchedule}>日程を設定したタスクがここに表示されます。</div>}</div></div>
-    <div className={s.timelineHint}>バーをドラッグして移動、両端をドラッグして期間変更。選択後の左右キーでも1日ずつ調整できます。</div>
+    <div className={s.timelineHint}>左のタスク名または⠿を上下にドラッグして並べ替え（手動順）。親は子タスクごと移動します。バーのドラッグは日程変更です。</div>
     {unscheduledRows.length > 0 && <div className={s.unscheduled}><h3>日程未設定 <span>{unscheduledRows.length}</span></h3>{unscheduledRows.map(({ task, depth, context }) => <div key={task.id}>{renderName(task, depth, context)}<button onClick={() => openEditor(task)}><CalendarDays size={13} />日程を設定</button></div>)}</div>}
     </>}
     {ownWorkspace && connected && !loading && tree.length > 0 && <button className={s.addRow} onClick={() => openEditor()}><Plus size={15} />新規タスクを追加</button>}

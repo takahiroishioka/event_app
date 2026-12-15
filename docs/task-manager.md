@@ -97,3 +97,5 @@ https://event-app-three-green.vercel.app/task-manager
 設定は`taskspace_shares`で所有者・相手ごとに保持します。閲覧・編集のRLSと更新トリガーで、画面を経由しないAPI操作にも同じ制限を適用します。SQL適用前は従来の本人用画面を維持し、管理ページにSQLへのリンクを表示します。
 
 権限SQLの回帰テスト：PGliteを任意の作業用フォルダへインストールし、そのESMエントリーパスを環境変数`PGLITE_MODULE`に指定して`node --test tests/taskspace-sharing.test.mjs`を実行します。未指定時はスキップします。実際のSQL・RLS・権限変更・拒否優先・タグ別編集・第三者隔離・安全な再実行をインメモリPostgreSQLで検証します。
+
+行の並べ替えは左端のハンドルに加え、タスク名の領域からもドラッグできます。移動先の上半分／下半分で前後を指定し、青い挿入線を表示します。手動順・所有者の画面で利用できます。
