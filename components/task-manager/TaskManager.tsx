@@ -3,14 +3,15 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, ArrowRight, CalendarDays, Check, ChevronDown, ChevronRight, Circle, GitBranch, LayoutList, ListTodo, Plus, RefreshCw, Search, SlidersHorizontal, Trash2, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, CalendarDays, Check, ChevronDown, ChevronRight, Circle, Copy, GitBranch, LayoutList, ListTodo, Plus, RefreshCw, Search, SlidersHorizontal, Trash2, X } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
-import { addDays, buildTaskTree, dayNumber, DEFAULT_TASK_TAGS, descendantIds, moveTaskDates, normalizeTaskTags, TASK_COLUMNS, TASK_PRIORITIES, TASK_STATUSES, taskToInput, timelineSpan, todayInJapan, validateTask, type ManagedTask, type TaskInput, type TaskPriority, type TaskStatus } from "@/lib/task-manager";
+import { addDays, buildTaskTree, dayNumber, DEFAULT_TASK_TAGS, descendantIds, monthlyCopySources, moveTaskDates, normalizeTaskTags, shiftCalendarMonths, TASK_COLUMNS, TASK_PRIORITIES, TASK_STATUSES, taskToInput, timelineSpan, todayInJapan, validateTask, type ManagedTask, type TaskInput, type TaskPriority, type TaskStatus } from "@/lib/task-manager";
 import s from "./task-manager.module.css";
 
 const TABLE = "task_manager_tasks";
 const SQL_URL = "https://github.com/takahiroishioka/event_app/blob/main/supabase/migrations/20261215090000_create_personal_task_manager.sql";
 const TAG_SQL_URL = "https://github.com/takahiroishioka/event_app/blob/main/supabase/migrations/20261215093000_add_task_manager_tags.sql";
+const COPY_SQL_URL = "https://github.com/takahiroishioka/event_app/blob/main/supabase/migrations/20261215100000_add_task_manager_monthly_copy.sql";
 const emptyInput = (): TaskInput => ({ parent_id: null, title: "", project: "", tags: [], status: "todo", priority: "medium", start_date: null, end_date: null, notes: "" });
 const statusClass = (status: TaskStatus) => s[status];
 const friendlyError = (error: unknown) => {
@@ -54,6 +55,10 @@ export default function TaskManager() {
   const formBusyRef = useRef(false);
   const [deleteConfirm, setDeleteConfirm] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
+  const copyDialog = useRef<HTMLDialogElement>(null);
+  const [copySource, setCopySource] = useState(() => todayInJapan().slice(0, 7));
+  const [copyTarget, setCopyTarget] = useState(() => shiftCalendarMonths(todayInJapan(), 1).slice(0, 7));
+  const [copyError, setCopyError] = useState("");
   const editorTrigger = useRef<HTMLElement | null>(null);
   const today = todayInJapan();
   const rangeDays = zoom === "week" ? 28 : zoom === "month" ? 56 : 112;
@@ -123,6 +128,40 @@ export default function TaskManager() {
     catch (e) { setTagError(friendlyError(e)); }
   };
   const closeEditor = () => { if (formBusyRef.current) return; dialog.current?.close(); setEditor(null); editorTrigger.current?.focus(); };
+  const openMonthlyCopy = () => {
+    if (!connected || loading || busy.current.size || formBusyRef.current) return;
+    editorTrigger.current = document.activeElement as HTMLElement;
+    setCopyError(""); copyDialog.current?.showModal();
+  };
+  const closeMonthlyCopy = () => { if (!formBusyRef.current) { copyDialog.current?.close(); editorTrigger.current?.focus(); } };
+  const copySelection = useMemo(() => monthlyCopySources(tasks, copySource), [tasks, copySource]);
+  const copyTree = useMemo(() => buildTaskTree(copySelection, new Set(copySelection.map(task => task.id)), new Set()), [copySelection]);
+  const copyMonthDelta = /^\d{4}-(0[1-9]|1[0-2])$/.test(copyTarget) && /^\d{4}-(0[1-9]|1[0-2])$/.test(copySource)
+    ? (Number(copyTarget.slice(0, 4)) - Number(copySource.slice(0, 4))) * 12 + Number(copyTarget.slice(5)) - Number(copySource.slice(5)) : 0;
+  const copyDatePreview = (value: string | null) => { if (!value) return "未設定"; try { return shiftCalendarMonths(value, copyMonthDelta).replaceAll("-", "/"); } catch { return "日付範囲外"; } };
+  const submitMonthlyCopy = async (event: FormEvent) => {
+    event.preventDefault(); if (formBusyRef.current) return;
+    setCopyError("");
+    try {
+      if (!copySelection.length) throw new Error("コピー元の月に、開始日が設定された月次タスクがありません。");
+      if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(copyTarget) || copySource === copyTarget) throw new Error("コピー元とコピー先に異なる月を指定してください。");
+      for (const task of copySelection) { if (task.start_date) shiftCalendarMonths(task.start_date, copyMonthDelta); if (task.end_date) shiftCalendarMonths(task.end_date, copyMonthDelta); }
+      formBusyRef.current = true; setFormBusy(true);
+      const { data, error: rpcError } = await createClient().rpc("copy_task_manager_month", { p_source_month: `${copySource}-01`, p_target_month: `${copyTarget}-01` });
+      if (rpcError) {
+        if (rpcError.code === "PGRST202" || rpcError.code === "42883") throw new Error("月次コピー用のSQLをSupabaseのSQL Editorで実行してください。");
+        throw rpcError;
+      }
+      const result = data as { created: number; skipped: number };
+      copyDialog.current?.close();
+      setSearch(""); setFilter("all"); setProject(""); setTagFilter(""); setCollapsed(new Set());
+      setRangeStart(addDays(`${copyTarget}-01`, -3)); setView("timeline");
+      setNotice(`${copyTarget.replace("-", "年")}月へ${result.created}件コピーしました${result.skipped ? `（コピー済み${result.skipped}件はスキップ）` : ""}`);
+      formBusyRef.current = false; setFormBusy(false);
+      await load();
+    } catch (e) { setCopyError(friendlyError(e)); }
+    finally { formBusyRef.current = false; setFormBusy(false); }
+  };
   const submit = async (event: FormEvent) => {
     event.preventDefault(); if (!editor || formBusyRef.current) return;
     setFormError("");
@@ -227,6 +266,7 @@ export default function TaskManager() {
       <button type="button" className={s.disclosure} disabled={!kids.length} onClick={() => toggleCollapse(task.id)} aria-label={`${task.title}の子タスクを${hiddenChildren(task.id) ? "展開" : "折りたたみ"}`} aria-expanded={kids.length ? !hiddenChildren(task.id) : undefined}>{kids.length ? hiddenChildren(task.id) ? <ChevronRight size={14} /> : <ChevronDown size={14} /> : <span />}</button>
       <button type="button" className={`${s.checkButton} ${task.status === "done" ? s.checked : ""}`} disabled={saving.has(task.id)} aria-label={`${task.title}を${task.status === "done" ? "未着手" : "完了"}にする`} onClick={() => void savePatch(task.id, { status: task.status === "done" ? "todo" : "done" })}>{task.status === "done" ? <Check size={12} /> : <Circle size={14} />}</button>
       <button type="button" className={`${s.nameButton} ${task.status === "done" ? s.strike : ""}`} onClick={() => openEditor(task)} title={task.title}>{task.title}</button>
+      {view === "timeline" && <select className={`${s.status} ${s.timelineStatus} ${statusClass(task.status)}`} aria-label={`${task.title}のステータス`} value={task.status} disabled={saving.has(task.id)} onChange={e => void savePatch(task.id, { status: e.target.value as TaskStatus })}>{Object.entries(TASK_STATUSES).map(([key, text]) => <option key={key} value={key}>{text}</option>)}</select>}
       {view === "timeline" && Boolean(task.tags?.length) && <span className={s.compactTags} title={task.tags.join("・")}>{task.tags[0]}{task.tags.length > 1 ? ` +${task.tags.length - 1}` : ""}</span>}
       {kids.length > 0 && <span className={s.childProgress} title={`子タスク ${kids.length}件中${doneKids}件完了`}><GitBranch size={11} />{doneKids}/{kids.length}</span>}
       <button type="button" className={s.addChild} onClick={() => openEditor(null, task)} aria-label={`${task.title}に子タスクを追加`}><Plus size={14} /></button>
@@ -236,7 +276,7 @@ export default function TaskManager() {
   return <main className={s.page}>
     <aside className={s.sidebar}><Link href="/task-manager" className={s.brand}><span><ListTodo size={20} /></span>Taskspace<span className={s.brandDot}>.</span></Link><div className={s.workspaceLabel}>PERSONAL WORKSPACE</div><button className={s.navActive} onClick={() => { setFilter("all"); setSearch(""); setProject(""); setTagFilter(""); }}><LayoutList size={16} />すべてのタスク<span>{tasks.length}</span></button><button className={s.navItem} onClick={() => setFilter("active")}><Circle size={15} />未完了</button><button className={s.navItem} onClick={() => setFilter("overdue")}><CalendarDays size={15} />期限超過</button><div className={s.sidebarNote}><GitBranch size={17} /><p>大きな目標を、<br />小さな一歩に。</p><span>親子タスクで、やることを整理。</span></div><div className={s.sidebarBottom}><Link href="/mypage"><ArrowLeft size={13} />マイページに戻る</Link><span>既存のイベント用タスクとは別管理</span></div></aside>
     <div className={s.content}><header className={s.topbar}><span>プライベート <span>/</span> タスク管理</span><span className={s.syncState}>{saving.size || formBusy ? "保存中…" : connected ? "Supabaseに保存" : "接続待ち"}<span className={connected ? s.liveDot : s.offDot} /></span></header>
-    <div className={s.main}><div className={s.heading}><div><p className={s.eyebrow}>MAKE ROOM FOR WHAT MATTERS</p><h1>タスクと、その先へ<span>。</span></h1><p className={s.subtitle}>一覧で整理。タイムラインで、見通しを。</p></div><button type="button" className={s.primary} disabled={!connected || loading} onClick={() => openEditor()}><Plus size={17} />新規タスク</button></div>
+    <div className={s.main}><div className={s.heading}><div><p className={s.eyebrow}>MAKE ROOM FOR WHAT MATTERS</p><h1>タスクと、その先へ<span>。</span></h1><p className={s.subtitle}>一覧で整理。タイムラインで、見通しを。</p></div><div className={s.headingActions}><button type="button" className={s.secondary} disabled={!connected || loading || saving.size > 0 || formBusy} onClick={openMonthlyCopy}><Copy size={15} />月次一括コピー</button><button type="button" className={s.primary} disabled={!connected || loading} onClick={() => openEditor()}><Plus size={17} />新規タスク</button></div></div>
     <div className={s.overview}><div><span className={s.overviewIcon}><ListTodo size={17} /></span><span>すべてのタスク</span><strong>{tasks.length}</strong></div><div><span className={`${s.overviewIcon} ${s.blue}`}><Circle size={16} /></span><span>進行中</span><strong>{tasks.filter(t => t.status === "doing").length}</strong></div><div><span className={`${s.overviewIcon} ${s.green}`}><Check size={17} /></span><span>完了</span><strong>{completed}</strong></div><div className={s.progressSummary}><span>{tasks.length ? Math.round(completed / tasks.length * 100) : 0}% completed</span><div className={s.progressTrack}><div style={{ width: `${tasks.length ? completed / tasks.length * 100 : 0}%` }} /></div></div></div>
     {error && <div className={s.error} role="alert">{error}<a href={error.includes("タグ") ? TAG_SQL_URL : SQL_URL} target="_blank" rel="noopener noreferrer">初期設定SQLを開く</a></div>}
     <section className={s.workspace} aria-label="タスクデータベース"><div className={s.viewbar}><div className={s.tabs} role="group" aria-label="表示切り替え"><button aria-pressed={view === "table"} className={view === "table" ? s.activeTab : ""} onClick={() => setView("table")}><LayoutList size={16} />データベース</button><button aria-pressed={view === "timeline"} className={view === "timeline" ? s.activeTab : ""} onClick={() => setView("timeline")}><CalendarDays size={16} />タイムライン</button></div><button className={s.refresh} onClick={() => void load()} disabled={loading || saving.size > 0 || formBusy}><RefreshCw size={14} />更新</button></div>
@@ -270,6 +310,14 @@ export default function TaskManager() {
       {formError && <p className={s.formError} role="alert">{formError}</p>}
       </div><footer className={s.editorFooter}>{editor?.task && <button type="button" className={s.delete} disabled={formBusy || Boolean(children.get(editor.id)?.length)} onClick={() => void deleteTask()}><Trash2 size={14} />{deleteConfirm ? "削除を確定" : "削除"}</button>}<div><button type="button" className={s.secondary} disabled={formBusy} onClick={closeEditor}>キャンセル</button><button type="submit" className={s.primary} disabled={formBusy}>{formBusy ? "保存中…" : "保存する"}</button></div></footer></form>
     </dialog>
+    <dialog ref={copyDialog} className={s.dialog} aria-labelledby="monthly-copy-title" onCancel={event => { if (formBusyRef.current) event.preventDefault(); }}><form onSubmit={submitMonthlyCopy}>
+      <header className={s.editorHeader}><div><p className={s.eyebrow}>PLAN THE NEXT MONTH</p><h2 id="monthly-copy-title">月次タスクを一括コピー</h2></div><button type="button" aria-label="月次コピーを閉じる" disabled={formBusy} onClick={closeMonthlyCopy}><X size={20} /></button></header>
+      <div className={s.editorBody}><p className={s.copyIntro}>「月次」タグのあるタスクと、その子タスクをまとめてコピーします。元のタスクは残ります。</p><div className={s.formGrid}><label className={s.field}>コピー元の月<input type="month" min="2000-01" max="2100-12" required value={copySource} disabled={formBusy} onChange={e => setCopySource(e.target.value)} /></label><label className={s.field}>コピー先の月<input type="month" min="2000-01" max="2100-12" required value={copyTarget} disabled={formBusy} onChange={e => setCopyTarget(e.target.value)} /></label></div>
+      <div className={s.copyRules}><span><Check size={13} />親子関係・タグ・優先度・メモを引き継ぐ</span><span><Check size={13} />ステータスはすべて「未着手」にする</span><span><Check size={13} />日付を月数分移動し、存在しない日は月末に合わせる</span><span><Check size={13} />同じタスクを同じ月にコピー済みならスキップ</span></div>
+      <div className={s.copyPreview}><h3>対象 {copySelection.length}件 <span>子タスクを含む</span></h3><p>コピー元の月に開始日がある月次タスクが対象です。開始日未設定の親タスクは対象外です。</p>{copyTree.length ? <ul>{copyTree.map(({ task, depth }) => <li key={task.id} style={{ paddingLeft: 12 + Math.min(depth, 8) * 15 }}><span>{depth > 0 && <GitBranch size={11} />}{task.title}</span><small>{copyDatePreview(task.start_date)} → {copyDatePreview(task.end_date)}</small></li>)}</ul> : <div className={s.copyEmpty}>対象の月次タスクがありません。</div>}</div>
+      {copyError && <div className={s.formError} role="alert">{copyError}<a href={COPY_SQL_URL} target="_blank" rel="noopener noreferrer">月次コピー用SQLを開く</a></div>}</div>
+      <footer className={s.editorFooter}><div><button type="button" className={s.secondary} disabled={formBusy} onClick={closeMonthlyCopy}>キャンセル</button><button type="submit" className={s.primary} disabled={formBusy || !copySelection.length || !copyTarget || copySource === copyTarget}>{formBusy ? "コピー中…" : `${copySelection.length}件をコピー`}</button></div></footer>
+    </form></dialog>
     {notice && <div className={s.toast} role="status"><Check size={16} />{notice}</div>}
   </main>;
 }

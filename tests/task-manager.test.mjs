@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { addDays, validDate, validateTask, moveTaskDates, timelineSpan, buildTaskTree, descendantIds, normalizeTaskTags } from '../lib/task-manager.ts';
+import { addDays, validDate, validateTask, moveTaskDates, timelineSpan, buildTaskTree, descendantIds, normalizeTaskTags, shiftCalendarMonths, monthlyCopySources } from '../lib/task-manager.ts';
 
 const input = { parent_id: null, title: '  原稿を仕上げる  ', project: '', tags: [], status: 'todo', priority: 'medium', start_date: null, end_date: null, notes: '' };
 const task = (id, parent_id = null, patch = {}) => ({ ...input, id, parent_id, owner_id: 'owner', created_at: `2026-12-${id.padStart(2,'0')}T00:00:00Z`, updated_at: '2026-12-15T00:00:00Z', ...patch });
@@ -44,4 +44,16 @@ test('tags support custom names, normalize duplicates and reject invalid input',
   assert.throws(()=>normalizeTaskTags(['仕事\n経理']));
   assert.throws(()=>normalizeTaskTags(Array.from({length:13},(_,i)=>String(i))));
   assert.throws(()=>normalizeTaskTags([null]));
+});
+test('month shifts clamp short months and handle leap years/year boundaries', () => {
+  assert.equal(shiftCalendarMonths('2027-01-31',1),'2027-02-28');
+  assert.equal(shiftCalendarMonths('2028-01-31',1),'2028-02-29');
+  assert.equal(shiftCalendarMonths('2026-12-15',1),'2027-01-15');
+  assert.equal(shiftCalendarMonths('2027-03-31',-1),'2027-02-28');
+  assert.throws(()=>shiftCalendarMonths('2100-12-31',1));
+});
+test('monthly copy includes descendants once and excludes unrelated or unscheduled monthly roots', () => {
+  const tasks=[task('1',null,{tags:['月次'],start_date:'2026-12-15',end_date:'2026-12-20'}),task('2','1',{tags:['月次'],start_date:'2026-12-18',end_date:'2026-12-19'}),task('3','2'),task('4',null,{tags:['月次']}),task('5',null,{tags:['月次'],start_date:'2027-01-01',end_date:'2027-01-03'}),task('6')];
+  assert.deepEqual(monthlyCopySources(tasks,'2026-12').map(t=>t.id),['1','2','3']);
+  assert.deepEqual(monthlyCopySources(tasks,'2026-99'),[]);
 });

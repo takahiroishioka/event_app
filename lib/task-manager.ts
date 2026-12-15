@@ -100,3 +100,21 @@ export function buildTaskTree(tasks: ManagedTask[], matches: Set<string>, collap
   visit(null, 0);
   return result;
 }
+export function shiftCalendarMonths(date: string, offset: number) {
+  if (!validDate(date) || !Number.isInteger(offset)) throw new Error("正しい日付と月数を指定してください。");
+  const original = new Date(`${date}T00:00:00Z`);
+  const first = new Date(Date.UTC(original.getUTCFullYear(), original.getUTCMonth() + offset, 1));
+  const lastDay = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0)).getUTCDate();
+  first.setUTCDate(Math.min(original.getUTCDate(), lastDay));
+  const result = first.toISOString().slice(0, 10);
+  if (!validDate(result)) throw new Error("コピー先の日付は2000〜2100年の範囲にしてください。");
+  return result;
+}
+export function monthlyCopySources(tasks: ManagedTask[], month: string) {
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month) || !validDate(`${month}-01`)) return [];
+  const selected = new Set<string>();
+  for (const task of tasks) if (task.tags?.includes("月次") && task.start_date?.startsWith(`${month}-`)) {
+    for (const id of descendantIds(tasks, task.id)) selected.add(id);
+  }
+  return tasks.filter(task => selected.has(task.id));
+}
