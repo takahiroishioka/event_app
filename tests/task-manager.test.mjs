@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { addDays, validDate, validateTask, moveTaskDates, timelineSpan, buildTaskTree, descendantIds } from '../lib/task-manager.ts';
+import { addDays, validDate, validateTask, moveTaskDates, timelineSpan, buildTaskTree, descendantIds, normalizeTaskTags } from '../lib/task-manager.ts';
 
-const input = { parent_id: null, title: '  原稿を仕上げる  ', project: '', status: 'todo', priority: 'medium', start_date: null, end_date: null, notes: '' };
+const input = { parent_id: null, title: '  原稿を仕上げる  ', project: '', tags: [], status: 'todo', priority: 'medium', start_date: null, end_date: null, notes: '' };
 const task = (id, parent_id = null, patch = {}) => ({ ...input, id, parent_id, owner_id: 'owner', created_at: `2026-12-${id.padStart(2,'0')}T00:00:00Z`, updated_at: '2026-12-15T00:00:00Z', ...patch });
 
 test('date arithmetic is calendar-based across month/year/leap-day boundaries', () => {
@@ -36,4 +36,12 @@ test('collapse hides a full subtree, and descendant checks prevent reparent cycl
   const tasks = [task('1'),task('2','1'),task('3','2'),task('4')];
   assert.deepEqual(buildTaskTree(tasks,new Set(tasks.map(t=>t.id)),new Set(['1'])).map(r=>r.task.id), ['1','4']);
   assert.deepEqual([...descendantIds(tasks,'1')].sort(), ['1','2','3']);
+});
+test('tags support custom names, normalize duplicates and reject invalid input', () => {
+  assert.deepEqual(normalizeTaskTags(['月次', ' 仕事 ', '週次', '仕事', 'ＡＢＣ', 'ABC', '']), ['月次', '仕事', '週次', 'ABC']);
+  assert.deepEqual(validateTask({...input, tags:['日次','経理']}).tags, ['日次','経理']);
+  assert.throws(()=>normalizeTaskTags(['あ'.repeat(31)]));
+  assert.throws(()=>normalizeTaskTags(['仕事\n経理']));
+  assert.throws(()=>normalizeTaskTags(Array.from({length:13},(_,i)=>String(i))));
+  assert.throws(()=>normalizeTaskTags([null]));
 });

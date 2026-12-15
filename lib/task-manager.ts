@@ -1,14 +1,24 @@
 export const TASK_STATUSES = { todo: "未着手", doing: "進行中", blocked: "保留", done: "完了" } as const;
 export const TASK_PRIORITIES = { low: "低", medium: "中", high: "高" } as const;
+export const DEFAULT_TASK_TAGS = ["月次", "週次", "日次"];
+export const MAX_TASK_TAGS = 12;
+export const MAX_TASK_TAG_LENGTH = 30;
 export type TaskStatus = keyof typeof TASK_STATUSES;
 export type TaskPriority = keyof typeof TASK_PRIORITIES;
 export type ManagedTask = {
   id: string; owner_id: string; parent_id: string | null; title: string; project: string; status: TaskStatus;
   priority: TaskPriority; start_date: string | null; end_date: string | null;
-  notes: string; created_at: string; updated_at: string;
+  tags: string[]; notes: string; created_at: string; updated_at: string;
 };
-export type TaskInput = Pick<ManagedTask, "parent_id" | "title" | "project" | "status" | "priority" | "start_date" | "end_date" | "notes">;
-export const TASK_COLUMNS = "id,owner_id,parent_id,title,project,status,priority,start_date,end_date,notes,created_at,updated_at";
+export type TaskInput = Pick<ManagedTask, "parent_id" | "title" | "project" | "status" | "priority" | "start_date" | "end_date" | "tags" | "notes">;
+export const TASK_COLUMNS = "id,owner_id,parent_id,title,project,status,priority,start_date,end_date,tags,notes,created_at,updated_at";
+export function normalizeTaskTags(tags: unknown): string[] {
+  if (!Array.isArray(tags) || tags.some(tag => typeof tag !== "string")) throw new Error("タグは文字列で指定してください。");
+  const result = [...new Set((tags as string[]).map(tag => tag.normalize("NFKC").trim()).filter(Boolean))];
+  if (result.length > MAX_TASK_TAGS) throw new Error(`タグは1タスクにつき${MAX_TASK_TAGS}個までです。`);
+  if (result.some(tag => [...tag].length > MAX_TASK_TAG_LENGTH || /[\u0000-\u001f\u007f]/.test(tag))) throw new Error(`タグ名は改行を含まない${MAX_TASK_TAG_LENGTH}文字以内にしてください。`);
+  return result;
+}
 const DAY = 86400000;
 export function todayInJapan() {
   const parts = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Tokyo", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date());
@@ -21,7 +31,7 @@ export function validDate(date: string) {
   return /^\d{4}-\d{2}-\d{2}$/.test(date) && date >= "2000-01-01" && date <= "2100-12-31" && Number.isFinite(dayNumber(date)) && addDays(date, 0) === date;
 }
 export function validateTask(input: TaskInput): TaskInput {
-  const result = { ...input, title: input.title.trim(), project: input.project.trim(), notes: input.notes.trim(), start_date: input.start_date || null, end_date: input.end_date || null };
+  const result = { ...input, tags: normalizeTaskTags(input.tags ?? []), title: input.title.trim(), project: input.project.trim(), notes: input.notes.trim(), start_date: input.start_date || null, end_date: input.end_date || null };
   if (!result.title || result.title.length > 200) throw new Error("タスク名は1〜200文字で入力してください。");
   if (result.project.length > 100) throw new Error("プロジェクト名は100文字以内にしてください。");
   if (result.notes.length > 10000) throw new Error("メモは10,000文字以内にしてください。");
@@ -51,7 +61,7 @@ export function timelineSpan(task: Pick<ManagedTask, "start_date" | "end_date">,
 }
 export function taskToInput(task: ManagedTask): TaskInput {
   const { parent_id, title, project, status, priority, start_date, end_date, notes } = task;
-  return { parent_id, title, project, status, priority, start_date, end_date, notes };
+  return { parent_id, title, project, status, priority, start_date, end_date, tags: task.tags || [], notes };
 }
 export function descendantIds(tasks: ManagedTask[], id: string) {
   const found = new Set<string>([id]);
