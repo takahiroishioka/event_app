@@ -67,6 +67,28 @@ try {
  await assert.rejects(()=>db.query("select public.set_taskspace_user_access($1,$2,array['TS'],'{}',array['TS'])",[other,owner]));
  await db.exec('reset role');await db.exec(await readFile('supabase/migrations/20261215120000_taskspace_sharing.sql','utf8'));
  console.log('PASS: actual RLS, explicit tag sharing, hidden parent and untagged isolation, read-only/editor limits, no privilege escalation, unrelated user isolation, revoke, settings and safe rerun');
+
+ await db.exec(await readFile('supabase/migrations/20261215130000_taskspace_accounts_and_untimed_tasks.sql','utf8'));await db.exec('set role authenticated');
+ await db.query('select public.set_taskspace_tag_accounts($1,$2,$3,$4,$5)',[owner,'TS',[other,third],[other],[other]]);
+ const shares=(await db.query('select * from public.taskspace_shares order by member_id')).rows;
+ assert.ok(shares.find(s=>s.member_id===other).tags.includes('経理'));
+ assert.ok(shares.find(s=>s.member_id===other).edit_tags.includes('TS'));
+ assert.ok(shares.find(s=>s.member_id===third).hidden_tags.includes('TS'));
+ const prior=JSON.stringify(shares);
+ await assert.rejects(()=>db.query('select public.set_taskspace_tag_accounts($1,$2,$3,$4,$5)',[owner,'TS',[third,'ffffffff-ffff-4fff-afff-ffffffffffff'],[],[]]));
+ assert.equal(JSON.stringify((await db.query('select * from public.taskspace_shares order by member_id')).rows),prior);
+ await assert.rejects(()=>db.query('select public.set_taskspace_tag_accounts($1,$2,$3,$4,$5)',[owner,'TS',[other],[],[other]]));
+ await db.exec(`set request.jwt.claim.sub='${third}'`);
+ await assert.rejects(()=>db.query('select public.set_taskspace_tag_accounts($1,$2,$3,$4,$5)',[owner,'TS',[other],[other],[]]));
+ await db.exec('reset role');await db.exec(await readFile('supabase/migrations/20261215130000_taskspace_accounts_and_untimed_tasks.sql','utf8'));
+ console.log('PASS: tag account batch, preserved other tags, unchecked denied, edit grant, atomic rollback, invalid input and admin-only access');
+
+ await db.exec(`set request.jwt.claim.sub='${owner}';set role authenticated`);
+ await db.query("insert into public.task_manager_tasks(title,tags,start_date,end_date,all_day,start_time,end_time) values('時間なし月次',array['月次'],'2027-01-15','2027-01-15',true,'09:30','10:45')");
+ await db.query("select public.copy_task_manager_month('2027-01-01','2027-02-01')");
+ const untimed=(await db.query("select all_day,start_time,end_time from public.task_manager_tasks where title='時間なし月次' and monthly_copy_month='2027-02-01'")).rows[0];
+ assert.equal(untimed.all_day,true);assert.equal(untimed.start_time,'09:30:00');assert.equal(untimed.end_time,'10:45:00');
+ console.log('PASS: untimed flag and stored times survive monthly copy');
 }finally{await db.close();}
 
 });

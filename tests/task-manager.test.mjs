@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { addDays, validDate, validateTask, moveTaskDates, timelineSpan, buildTaskTree, descendantIds, normalizeTaskTags, shiftCalendarMonths, monthlyCopySources, moveTaskTimes, dailyTaskLayout, taskWeekStart } from '../lib/task-manager.ts';
+import { addDays, validDate, validateTask, moveTaskDates, timelineSpan, buildTaskTree, descendantIds, normalizeTaskTags, shiftCalendarMonths, monthlyCopySources, moveTaskTimes, dailyTaskLayout, taskWeekStart, multiDayTaskLayout } from '../lib/task-manager.ts';
 
 const input = { parent_id: null, title: '  原稿を仕上げる  ', project: '', tags: [], status: 'todo', priority: 'medium', start_date: null, end_date: null, start_time:'12:00',end_time:'13:00',notes: '' };
 const task = (id, parent_id = null, patch = {}) => ({ ...input, id, parent_id, owner_id: 'owner', created_at: `2026-12-${id.padStart(2,'0')}T00:00:00Z`, updated_at: '2026-12-15T00:00:00Z', ...patch });
@@ -81,4 +81,22 @@ test('weekly vertical uses Monday starts across month/year and Sunday boundaries
   assert.equal(taskWeekStart('2026-12-20'),'2026-12-14');
   assert.equal(taskWeekStart('2027-01-01'),'2026-12-28');
   assert.equal(taskWeekStart('2026-12-14'),'2026-12-14');
+});
+
+test('multi-day bands clip week boundaries, include end dates and reuse non-overlapping lanes', () => {
+ const rows=[task('1',null,{start_date:'2026-12-10',end_date:'2026-12-16'}),task('2',null,{start_date:'2026-12-16',end_date:'2026-12-18'}),task('3',null,{start_date:'2026-12-17',end_date:'2026-12-24'}),task('4',null,{start_date:'2026-12-15',end_date:'2026-12-15'}),task('5')];
+ const bands=multiDayTaskLayout(rows,'2026-12-14',7);
+ assert.deepEqual(bands.map(({offset,span,lane})=>({offset,span,lane})),[{offset:0,span:3,lane:0},{offset:2,span:3,lane:1},{offset:3,span:4,lane:0}]);
+ assert.equal(multiDayTaskLayout(rows,'2026-12-16',1).length,2);
+ assert.equal(multiDayTaskLayout(rows,'2027-01-01',7).length,0);
+});
+
+test('untimed tasks are excluded from vertical layouts and retain stored times',()=>{
+ const dated=task('1',null,{start_date:'2026-12-15',end_date:'2026-12-15',all_day:true,start_time:'09:30',end_time:'10:45'});
+ const validated=validateTask(dated);assert.equal(validated.all_day,true);assert.equal(validated.start_time,'09:30');
+ assert.equal(multiDayTaskLayout([dated],'2026-12-14',7).length,0);
+ assert.equal(dailyTaskLayout([dated],'2026-12-15').length,0);
+ assert.equal(multiDayTaskLayout([{...dated,end_date:'2026-12-17'}],'2026-12-14',7).length,0);
+ assert.equal(multiDayTaskLayout([{...dated,all_day:false}],'2026-12-14',7).length,0);
+ assert.throws(()=>validateTask({...dated,all_day:'true'}));
 });

@@ -7,11 +7,11 @@ export type TaskStatus = keyof typeof TASK_STATUSES;
 export type TaskPriority = keyof typeof TASK_PRIORITIES;
 export type ManagedTask = {
   id: string; owner_id: string; parent_id: string | null; title: string; project: string; status: TaskStatus;
-  priority: TaskPriority; start_date: string | null; end_date: string | null; start_time: string; end_time: string;
+  priority: TaskPriority; start_date: string | null; end_date: string | null; start_time: string; end_time: string; all_day: boolean;
   tags: string[]; sort_order: number; notes: string; created_at: string; updated_at: string;
 };
-export type TaskInput = Pick<ManagedTask, "parent_id" | "title" | "project" | "status" | "priority" | "start_date" | "end_date" | "start_time" | "end_time" | "tags" | "notes">;
-export const TASK_COLUMNS = "id,owner_id,parent_id,title,project,status,priority,start_date,end_date,start_time,end_time,tags,sort_order,notes,created_at,updated_at";
+export type TaskInput = Pick<ManagedTask, "parent_id" | "title" | "project" | "status" | "priority" | "start_date" | "end_date" | "start_time" | "end_time" | "tags" | "notes" | "all_day">;
+export const TASK_COLUMNS = "id,owner_id,parent_id,title,project,status,priority,start_date,end_date,start_time,end_time,all_day,tags,sort_order,notes,created_at,updated_at";
 export function compareTaskOrder(a: ManagedTask, b: ManagedTask) { return (a.sort_order || 0) - (b.sort_order || 0) || a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id); }
 export function taskTime(value: string | undefined, fallback: string) {
   const time = value ?? fallback;
@@ -39,7 +39,8 @@ export function validDate(date: string) {
   return /^\d{4}-\d{2}-\d{2}$/.test(date) && date >= "2000-01-01" && date <= "2100-12-31" && Number.isFinite(dayNumber(date)) && addDays(date, 0) === date;
 }
 export function validateTask(input: TaskInput): TaskInput {
-  const result = { ...input, start_time: taskTime(input.start_time, "12:00"), end_time: taskTime(input.end_time, "13:00"), tags: normalizeTaskTags(input.tags ?? []), title: input.title.trim(), project: input.project.trim(), notes: input.notes.trim(), start_date: input.start_date || null, end_date: input.end_date || null };
+  const result = { ...input, all_day: input.all_day ?? false, start_time: taskTime(input.start_time, "12:00"), end_time: taskTime(input.end_time, "13:00"), tags: normalizeTaskTags(input.tags ?? []), title: input.title.trim(), project: input.project.trim(), notes: input.notes.trim(), start_date: input.start_date || null, end_date: input.end_date || null };
+  if (typeof result.all_day !== "boolean") throw new Error("時間管理の有無を指定してください。");
   if (!result.title || result.title.length > 200) throw new Error("タスク名は1〜200文字で入力してください。");
   if (result.project.length > 100) throw new Error("プロジェクト名は100文字以内にしてください。");
   if (result.notes.length > 10000) throw new Error("メモは10,000文字以内にしてください。");
@@ -70,7 +71,7 @@ export function timelineSpan(task: Pick<ManagedTask, "start_date" | "end_date">,
 }
 export function taskToInput(task: ManagedTask): TaskInput {
   const { parent_id, title, project, status, priority, start_date, end_date, notes } = task;
-  return { parent_id, title, project, status, priority, start_date, end_date, start_time: taskTime(task.start_time, "12:00"), end_time: taskTime(task.end_time, "13:00"), tags: task.tags || [], notes };
+  return { parent_id, title, project, status, priority, start_date, end_date, start_time: taskTime(task.start_time, "12:00"), end_time: taskTime(task.end_time, "13:00"), tags: task.tags || [], all_day: task.all_day ?? false, notes };
 }
 export function descendantIds(tasks: ManagedTask[], id: string) {
   const found = new Set<string>([id]);
@@ -136,7 +137,7 @@ export function moveTaskTimes(task: Pick<ManagedTask, "start_time" | "end_time">
   return { start_time: minutesTime(start), end_time: minutesTime(end) };
 }
 export function dailyTaskLayout(tasks: ManagedTask[], date: string) {
-  const sorted = tasks.filter(t => t.start_date && t.end_date && t.start_date <= date && t.end_date >= date)
+  const sorted = tasks.filter(t => !t.all_day && t.start_date && t.end_date && t.start_date <= date && t.end_date >= date)
     .map(task => ({ task, start: timeMinutes(taskTime(task.start_time, "12:00")), end: timeMinutes(taskTime(task.end_time, "13:00")), column: 0, columns: 1 }))
     .sort((a, b) => a.start - b.start || b.end - a.end || a.task.id.localeCompare(b.task.id));
   let group: typeof sorted = [], ends: number[] = [], groupEnd = -1;
@@ -152,4 +153,19 @@ export function dailyTaskLayout(tasks: ManagedTask[], date: string) {
 export function taskWeekStart(date: string) {
   const weekday = new Date(`${date}T00:00:00Z`).getUTCDay();
   return addDays(date, -((weekday + 6) % 7));
+}
+
+export function multiDayTaskLayout(tasks: ManagedTask[], start: string, days: number) {
+  const end = addDays(start, days - 1);
+  const lanes: number[] = [];
+  return tasks.filter(task => !task.all_day && task.start_date && task.end_date && task.start_date < task.end_date && task.start_date <= end && task.end_date >= start)
+    .sort((a, b) => a.start_date!.localeCompare(b.start_date!) || a.end_date!.localeCompare(b.end_date!) || compareTaskOrder(a, b))
+    .map(task => {
+      const offset = Math.max(0, dayNumber(task.start_date!) - dayNumber(start));
+      const last = Math.min(days - 1, dayNumber(task.end_date!) - dayNumber(start));
+      let lane = lanes.findIndex(previousEnd => previousEnd < offset);
+      if (lane < 0) lane = lanes.length;
+      lanes[lane] = last;
+      return { task, offset, span: last - offset + 1, lane };
+    });
 }
