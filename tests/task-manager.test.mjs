@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { addDays, validDate, validateTask, moveTaskDates, timelineSpan, buildTaskTree, descendantIds, normalizeTaskTags, shiftCalendarMonths, monthlyCopySources, moveTaskTimes, dailyTaskLayout } from '../lib/task-manager.ts';
+import { addDays, validDate, validateTask, moveTaskDates, timelineSpan, buildTaskTree, descendantIds, normalizeTaskTags, shiftCalendarMonths, monthlyCopySources, moveTaskTimes, dailyTaskLayout, taskWeekStart } from '../lib/task-manager.ts';
 
 const input = { parent_id: null, title: '  原稿を仕上げる  ', project: '', tags: [], status: 'todo', priority: 'medium', start_date: null, end_date: null, start_time:'12:00',end_time:'13:00',notes: '' };
 const task = (id, parent_id = null, patch = {}) => ({ ...input, id, parent_id, owner_id: 'owner', created_at: `2026-12-${id.padStart(2,'0')}T00:00:00Z`, updated_at: '2026-12-15T00:00:00Z', ...patch });
@@ -75,4 +75,10 @@ test('vertical layout separates overlapping appointments and uses the entire dat
 test('manual order moves a parent with its subtree and sorts each sibling group independently',()=>{
   const rows=[task('1',null,{sort_order:2048}),task('2','1',{sort_order:2048}),task('3','1',{sort_order:1024}),task('4',null,{sort_order:1024})];
   assert.deepEqual(buildTaskTree(rows,new Set(rows.map(t=>t.id)),new Set()).map(row=>row.task.id),['4','1','3','2']);
+});
+test('weekly vertical uses Monday starts across month/year and Sunday boundaries',()=>{
+  assert.equal(taskWeekStart('2026-12-15'),'2026-12-14');
+  assert.equal(taskWeekStart('2026-12-20'),'2026-12-14');
+  assert.equal(taskWeekStart('2027-01-01'),'2026-12-28');
+  assert.equal(taskWeekStart('2026-12-14'),'2026-12-14');
 });

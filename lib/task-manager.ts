@@ -149,3 +149,7 @@ export function dailyTaskLayout(tasks: ManagedTask[], date: string) {
   }
   finish(); return sorted;
 }
+export function taskWeekStart(date: string) {
+  const weekday = new Date(`${date}T00:00:00Z`).getUTCDay();
+  return addDays(date, -((weekday + 6) % 7));
+}

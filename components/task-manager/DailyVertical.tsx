@@ -1,31 +1,53 @@
 "use client";
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { ChevronLeft, ChevronRight, Clock3, Plus } from "lucide-react";
-import { addDays, dailyTaskLayout, moveTaskTimes, taskTime, TASK_STATUSES, todayInJapan, type ManagedTask, type TaskInput, type TaskStatus } from "@/lib/task-manager";
+import { addDays, dailyTaskLayout, moveTaskDates, moveTaskTimes, taskTime, taskWeekStart, TASK_STATUSES, todayInJapan, type ManagedTask, type TaskInput, type TaskStatus } from "@/lib/task-manager";
 import s from "./task-manager.module.css";
 type Mode = "move" | "start" | "end";
-type Motion = { task: ManagedTask; y: number; delta: number; mode: Mode; pointerId: number };
-export default function DailyVertical({ tasks, date, onDate, onEdit, onNew, onSave, saving }: {
-  tasks: ManagedTask[]; date: string; onDate: (date: string) => void; onEdit: (task: ManagedTask) => void; onNew: () => void;
+type Motion = { task: ManagedTask; x: number; y: number; delta: number; days: number; width: number; day: string; mode: Mode; pointerId: number };
+export default function DailyVertical({ tasks, date, onDate, onEdit, onNew, onSave, saving, mode = "day" }: {
+  tasks: ManagedTask[]; date: string; onDate: (date: string) => void; onEdit: (task: ManagedTask) => void; onNew: (date?: string) => void; mode?: "day" | "week";
   onSave: (id: string, patch: Partial<TaskInput>) => Promise<boolean>; saving: Set<string>;
 }) {
   const [motion, setMotion] = useState<Motion | null>(null);
+  const [interactionError, setInteractionError] = useState("");
   const motionRef = useRef<Motion | null>(null);
   const scroll = useRef<HTMLDivElement>(null);
-  useEffect(() => { if (scroll.current) scroll.current.scrollTop = 8 * 60; }, [date]);
+  useEffect(() => {
+    const canvas = scroll.current;
+    if (!canvas) return;
+    canvas.scrollTop = 8 * 60;
+    const focusDay = () => {
+      const column = canvas.querySelector<HTMLElement>(`[data-vertical-day="${date}"]`);
+      canvas.scrollLeft = mode === "week" && canvas.clientWidth < 700 ? column?.offsetLeft || 0 : 0;
+    };
+    focusDay();
+    const observer = new ResizeObserver(focusDay);
+    observer.observe(canvas);
+    return () => observer.disconnect();
+  }, [date, mode]);
   const adjusted = tasks.map(task => motion?.task.id === task.id ? { ...task, ...moveTaskTimes(task, motion.delta, motion.mode) } : task);
-  const layout = dailyTaskLayout(adjusted, date);
+  const week = mode === "week";
+  const firstDay = week ? taskWeekStart(date) : date;
+  const days = Array.from({ length: week ? 7 : 1 }, (_, index) => addDays(firstDay, index));
+  const layouts = days.map(day => dailyTaskLayout(adjusted, day));
+  const layout = layouts[0];
+  const minWidth = week ? motion ? motion.width * 7 + 58 : Math.max(1100, ...layouts.flat().map(item => item.columns * 90 * 7 + 58)) : Math.max(430, ...layout.map(item => item.columns * 175 + 58));
   const unscheduled = tasks.filter(task => !task.start_date);
-  const begin = (event: ReactPointerEvent<HTMLButtonElement>, task: ManagedTask, mode: Mode) => {
+  const begin = (event: ReactPointerEvent<HTMLButtonElement>, task: ManagedTask, dragMode: Mode, day: string) => {
     if (event.button !== 0 || saving.has(task.id) || event.isPrimary === false) return;
     event.preventDefault(); event.currentTarget.setPointerCapture(event.pointerId);
-    const next = { task, mode, y: event.clientY, delta: 0, pointerId: event.pointerId };
+    const column = event.currentTarget.closest("[data-vertical-day]");
+    const next = { task, mode: dragMode, x: event.clientX, y: event.clientY, delta: 0, days: 0, width: column?.getBoundingClientRect().width || 1, day, pointerId: event.pointerId };
+    setInteractionError("");
     motionRef.current = next; setMotion(next);
   };
   const move = (event: ReactPointerEvent<HTMLButtonElement>) => {
     const value = motionRef.current;
     if (!value || value.pointerId !== event.pointerId) return;
-    const next = { ...value, delta: Math.round((event.clientY - value.y) / 15) * 15 };
+    const index = days.indexOf(value.day);
+    const dayDelta = week && value.mode === "move" ? Math.max(-index, Math.min(6 - index, Math.round((event.clientX - value.x) / value.width))) : 0;
+    const next = { ...value, days: dayDelta, delta: Math.round((event.clientY - value.y) / 15) * 15 };
     motionRef.current = next; setMotion(next);
   };
   const end = (event: ReactPointerEvent<HTMLButtonElement>, cancel = false) => {
@@ -34,37 +56,41 @@ export default function DailyVertical({ tasks, date, onDate, onEdit, onNew, onSa
     motionRef.current = null; setMotion(null);
     if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
     if (cancel) return;
-    if (!value.delta) { if (value.mode === "move") onEdit(value.task); return; }
-    void onSave(value.task.id, moveTaskTimes(value.task, value.delta, value.mode));
+    if (!value.delta && !value.days) { if (value.mode === "move") onEdit(value.task); return; }
+    try { void onSave(value.task.id, { ...moveTaskTimes(value.task, value.delta, value.mode), ...(value.days ? moveTaskDates(value.task, value.days, "move") : {}) }); }
+    catch (error) { setInteractionError((error as Error).message); }
   };
   const lost = () => { motionRef.current = null; setMotion(null); };
   const keyboard = (event: React.KeyboardEvent<HTMLButtonElement>, task: ManagedTask, mode: Mode) => {
     if (event.key === "ArrowUp" || event.key === "ArrowDown") { event.preventDefault(); void onSave(task.id, moveTaskTimes(task, event.key === "ArrowUp" ? -15 : 15, mode)); }
+    else if (week && mode === "move" && (event.key === "ArrowLeft" || event.key === "ArrowRight")) { event.preventDefault(); try { void onSave(task.id, moveTaskDates(task, event.key === "ArrowLeft" ? -1 : 1, "move")); } catch (error) { setInteractionError((error as Error).message); } }
     else if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onEdit(task); }
   };
   return <div className={s.verticalView}>
-    <div className={s.verticalToolbar}><div><button type="button" aria-label="前の日" onClick={() => onDate(addDays(date, -1))}><ChevronLeft size={16} /></button><input type="date" aria-label="バーチカルの日付" min="2000-01-01" max="2100-12-31" value={date} onChange={event => { if (event.target.value) onDate(event.target.value); }} /><button type="button" aria-label="次の日" onClick={() => onDate(addDays(date, 1))}><ChevronRight size={16} /></button><button type="button" onClick={() => onDate(todayInJapan())}>今日</button></div><button type="button" onClick={onNew}><Plus size={14} />この日に追加</button></div>
-    <div className={s.verticalSummary}><Clock3 size={14} /><span>{layout.length}件の予定</span><span>日本時間 · 重なる予定は横に並びます</span></div>
-    <div ref={scroll} className={s.verticalScroll}><div className={s.verticalGrid} style={{ minWidth: Math.max(430, ...layout.map(item => item.columns * 175 + 58)) }}>
+    <div className={s.verticalToolbar}><div><button type="button" aria-label={week ? "前の週" : "前の日"} onClick={() => onDate(addDays(date, week ? -7 : -1))}><ChevronLeft size={16} /></button><input type="date" aria-label="バーチカルの日付" min="2000-01-01" max="2100-12-31" value={date} onChange={event => { if (event.target.value) onDate(event.target.value); }} /><button type="button" aria-label={week ? "次の週" : "次の日"} onClick={() => onDate(addDays(date, week ? 7 : 1))}><ChevronRight size={16} /></button><button type="button" onClick={() => onDate(todayInJapan())}>{week ? "今週" : "今日"}</button></div><button type="button" onClick={() => onNew(date)}><Plus size={14} />この日に追加</button></div>
+    <div className={s.verticalSummary}><Clock3 size={14} /><span>{week ? `${firstDay.replaceAll("-", "/")}〜${days[6].replaceAll("-", "/")} · ${new Set(layouts.flat().map(item => item.task.id)).size}件` : `${layout.length}件の予定`}</span><span>日本時間 · {week ? "月曜始まり・左右ドラッグで日付変更" : "重なる予定は横に並びます"}</span></div>
+    {interactionError && <p className={s.formError} role="alert">{interactionError}</p>}
+    <div ref={scroll} className={s.verticalScroll}><div className={`${s.verticalGrid} ${week ? s.weekGrid : ""}`} style={{ minWidth }}>
+      {week && <div className={s.weekHeader}><div className={s.weekCorner}>時間</div><div className={s.weekHeadingDays}>{days.map(day => <div key={day} className={day === todayInJapan() ? s.weekToday : ""}><button type="button" onClick={() => onDate(day)}>{Number(day.slice(5, 7))}/{Number(day.slice(8))}（{["日", "月", "火", "水", "木", "金", "土"][new Date(`${day}T00:00:00Z`).getUTCDay()]}）</button><button type="button" aria-label={`${day}にタスクを追加`} onClick={() => onNew(day)}><Plus size={13} /></button></div>)}</div></div>}
       <div className={s.hourLabels}>{Array.from({ length: 24 }, (_, hour) => <span key={hour} style={{ top: hour * 60 }}>{String(hour).padStart(2, "0")}:00</span>)}</div>
-      <div className={s.dayCanvas}>{layout.map(item => <VerticalCard key={item.task.id} item={item} busy={saving.has(item.task.id)} moving={motion?.task.id === item.task.id} onBegin={begin} onMove={move} onEnd={end} onLost={lost} onKeyboard={keyboard} onStatus={(status) => void onSave(item.task.id, { status })} />)}{layout.length === 0 && <div className={s.verticalEmpty} style={{ top: 9 * 60 }}>この日の予定はありません。<button type="button" onClick={onNew}>予定を追加</button></div>}</div>
+      <div className={s.dayCanvas}>{days.map((day, index) => <div data-vertical-day={day} key={day} className={s.verticalDayColumn} style={{ left: `${index / days.length * 100}%`, width: `${100 / days.length}%` }}>{layouts[index].map(item => <VerticalCard key={item.task.id} item={item} day={day} week={week} offset={motion?.task.id === item.task.id && motion.day === day ? motion.days * motion.width : 0} busy={saving.has(item.task.id)} moving={motion?.task.id === item.task.id && motion.day === day} onBegin={begin} onMove={move} onEnd={end} onLost={lost} onKeyboard={keyboard} onStatus={(status) => void onSave(item.task.id, { status })} />)}</div>)}{!week && layout.length === 0 && <div className={s.verticalEmpty} style={{ top: 9 * 60 }}>この日の予定はありません。<button type="button" onClick={() => onNew(date)}>予定を追加</button></div>}</div>
     </div></div>
-    <p className={s.timelineHint}>上下のドラッグで15分単位の移動、上下の端で時間変更。選択後の↑↓キーでも調整できます。期間指定タスクは、その各日に同じ時間帯で表示します。</p>
+    <p className={s.timelineHint}>上下のドラッグで15分単位の移動、上下の端で時間変更。選択後の↑↓キーでも調整できます。{week ? "左右ドラッグ・←→キーで期間全体を日単位で移動します。" : ""}期間指定タスクは、その各日に同じ時間帯で表示します。</p>
     {unscheduled.length > 0 && <div className={s.unscheduled}><h3>日程未設定 <span>{unscheduled.length}</span></h3>{unscheduled.map(task => <div key={task.id}><span>{task.title}</span><button type="button" onClick={() => onEdit(task)}>日程・時間を設定</button></div>)}</div>}
   </div>;
 }
-function VerticalCard({ item, busy, moving, onBegin, onMove, onEnd, onLost, onKeyboard, onStatus }: {
-  item: ReturnType<typeof dailyTaskLayout>[number]; busy: boolean; moving: boolean;
-  onBegin: (event: ReactPointerEvent<HTMLButtonElement>, task: ManagedTask, mode: Mode) => void;
+function VerticalCard({ item, day, week, offset, busy, moving, onBegin, onMove, onEnd, onLost, onKeyboard, onStatus }: {
+  item: ReturnType<typeof dailyTaskLayout>[number]; day: string; week: boolean; offset: number; busy: boolean; moving: boolean;
+  onBegin: (event: ReactPointerEvent<HTMLButtonElement>, task: ManagedTask, mode: Mode, day: string) => void;
   onMove: (event: ReactPointerEvent<HTMLButtonElement>) => void; onEnd: (event: ReactPointerEvent<HTMLButtonElement>, cancel?: boolean) => void; onLost: () => void;
   onKeyboard: (event: React.KeyboardEvent<HTMLButtonElement>, task: ManagedTask, mode: Mode) => void; onStatus: (status: TaskStatus) => void;
 }) {
   const { task, column, columns, start, end } = item;
   const startLabel = taskTime(task.start_time, "12:00"), endLabel = taskTime(task.end_time, "13:00");
-  return <div className={`${s.verticalCard} ${s[task.status]} ${moving ? s.dragging : ""}`} style={{ top: start, height: Math.max(22, end - start), left: `calc(${column / columns * 100}% + 3px)`, width: `calc(${100 / columns}% - 6px)` }}>
-    <button type="button" className={s.verticalBody} disabled={busy} aria-label={`${task.title} ${startLabel}〜${endLabel}。上下キーで時間を移動、Enterで編集`} title={`${task.title} · ${startLabel}〜${endLabel}`} onPointerDown={e => onBegin(e, task, "move")} onPointerMove={onMove} onPointerUp={e => onEnd(e)} onPointerCancel={e => onEnd(e, true)} onLostPointerCapture={onLost} onKeyDown={e => onKeyboard(e, task, "move")}><strong>{task.title}</strong><small>{startLabel}–{endLabel}{task.project ? ` · ${task.project}` : ""}</small></button>
+  return <div className={`${s.verticalCard} ${s[task.status]} ${moving ? s.dragging : ""}`} style={{ top: start, height: Math.max(22, end - start), left: `calc(${column / columns * 100}% + 3px)`, width: `calc(${100 / columns}% - 6px)`, transform: offset ? `translateX(${offset}px)` : undefined, zIndex: moving ? 10 : undefined }} data-week={week ? day : undefined}>
+    <button type="button" className={s.verticalBody} disabled={busy} aria-label={`${task.title} ${startLabel}〜${endLabel}。上下キーで時間を移動、Enterで編集`} title={`${task.title} · ${startLabel}〜${endLabel}`} onPointerDown={e => onBegin(e, task, "move", day)} onPointerMove={onMove} onPointerUp={e => onEnd(e)} onPointerCancel={e => onEnd(e, true)} onLostPointerCapture={onLost} onKeyDown={e => onKeyboard(e, task, "move")}><strong>{task.title}</strong><small>{startLabel}–{endLabel}{task.project ? ` · ${task.project}` : ""}</small></button>
     <select className={s.verticalStatus} aria-label={`${task.title}のステータス`} value={task.status} disabled={busy} onChange={e => onStatus(e.target.value as TaskStatus)}>{Object.entries(TASK_STATUSES).map(([key, text]) => <option key={key} value={key}>{text}</option>)}</select>
-    <button type="button" className={`${s.verticalHandle} ${s.verticalStart}`} disabled={busy} aria-label={`${task.title}の開始時刻を変更`} onPointerDown={e => onBegin(e, task, "start")} onPointerMove={onMove} onPointerUp={e => onEnd(e)} onPointerCancel={e => onEnd(e, true)} onLostPointerCapture={onLost} onKeyDown={e => onKeyboard(e, task, "start")} />
-    <button type="button" className={`${s.verticalHandle} ${s.verticalEnd}`} disabled={busy} aria-label={`${task.title}の終了時刻を変更`} onPointerDown={e => onBegin(e, task, "end")} onPointerMove={onMove} onPointerUp={e => onEnd(e)} onPointerCancel={e => onEnd(e, true)} onLostPointerCapture={onLost} onKeyDown={e => onKeyboard(e, task, "end")} />
+    <button type="button" className={`${s.verticalHandle} ${s.verticalStart}`} disabled={busy} aria-label={`${task.title}の開始時刻を変更`} onPointerDown={e => onBegin(e, task, "start", day)} onPointerMove={onMove} onPointerUp={e => onEnd(e)} onPointerCancel={e => onEnd(e, true)} onLostPointerCapture={onLost} onKeyDown={e => onKeyboard(e, task, "start")} />
+    <button type="button" className={`${s.verticalHandle} ${s.verticalEnd}`} disabled={busy} aria-label={`${task.title}の終了時刻を変更`} onPointerDown={e => onBegin(e, task, "end", day)} onPointerMove={onMove} onPointerUp={e => onEnd(e)} onPointerCancel={e => onEnd(e, true)} onLostPointerCapture={onLost} onKeyDown={e => onKeyboard(e, task, "end")} />
   </div>;
 }
