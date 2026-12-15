@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { addDays, validDate, validateTask, moveTaskDates, timelineSpan, buildTaskTree, descendantIds, normalizeTaskTags, shiftCalendarMonths, monthlyCopySources } from '../lib/task-manager.ts';
+import { addDays, validDate, validateTask, moveTaskDates, timelineSpan, buildTaskTree, descendantIds, normalizeTaskTags, shiftCalendarMonths, monthlyCopySources, moveTaskTimes, dailyTaskLayout } from '../lib/task-manager.ts';
 
-const input = { parent_id: null, title: '  原稿を仕上げる  ', project: '', tags: [], status: 'todo', priority: 'medium', start_date: null, end_date: null, notes: '' };
+const input = { parent_id: null, title: '  原稿を仕上げる  ', project: '', tags: [], status: 'todo', priority: 'medium', start_date: null, end_date: null, start_time:'12:00',end_time:'13:00',notes: '' };
 const task = (id, parent_id = null, patch = {}) => ({ ...input, id, parent_id, owner_id: 'owner', created_at: `2026-12-${id.padStart(2,'0')}T00:00:00Z`, updated_at: '2026-12-15T00:00:00Z', ...patch });
 
 test('date arithmetic is calendar-based across month/year/leap-day boundaries', () => {
@@ -56,4 +56,23 @@ test('monthly copy includes descendants once and excludes unrelated or unschedul
   const tasks=[task('1',null,{tags:['月次'],start_date:'2026-12-15',end_date:'2026-12-20'}),task('2','1',{tags:['月次'],start_date:'2026-12-18',end_date:'2026-12-19'}),task('3','2'),task('4',null,{tags:['月次']}),task('5',null,{tags:['月次'],start_date:'2027-01-01',end_date:'2027-01-03'}),task('6')];
   assert.deepEqual(monthlyCopySources(tasks,'2026-12').map(t=>t.id),['1','2','3']);
   assert.deepEqual(monthlyCopySources(tasks,'2026-99'),[]);
+});
+test('time validation normalizes database seconds and rejects overnight/reversed/invalid times',()=>{
+  assert.equal(validateTask({...input,start_time:'12:00:00'}).start_time,'12:00');
+  for(const patch of [{start_time:'14:00',end_time:'13:00'},{start_time:'12:00',end_time:'12:00'},{start_time:'24:00'},{end_time:'13:99'}])assert.throws(()=>validateTask({...input,...patch}));
+  assert.deepEqual(moveTaskTimes(input,30,'move'),{start_time:'12:30',end_time:'13:30'});
+  assert.deepEqual(moveTaskTimes(input,1000,'move'),{start_time:'22:59',end_time:'23:59'});
+  assert.deepEqual(moveTaskTimes(input,-1000,'move'),{start_time:'00:00',end_time:'01:00'});
+});
+test('vertical layout separates overlapping appointments and uses the entire date range',()=>{
+  const date='2026-12-15';const period={start_date:'2026-12-14',end_date:'2026-12-16'};
+  const rows=[task('1',null,period),task('2',null,{...period,start_time:'12:30',end_time:'14:00'}),task('3',null,{...period,start_time:'14:00',end_time:'15:00'}),task('4')];
+  const layout=dailyTaskLayout(rows,date);
+  assert.equal(layout.length,3);assert.equal(layout[0].columns,2);assert.equal(layout[1].columns,2);
+  assert.notEqual(layout[0].column,layout[1].column);assert.equal(layout[2].columns,1);
+  assert.equal(dailyTaskLayout(rows,'2026-12-17').length,0);
+});
+test('manual order moves a parent with its subtree and sorts each sibling group independently',()=>{
+  const rows=[task('1',null,{sort_order:2048}),task('2','1',{sort_order:2048}),task('3','1',{sort_order:1024}),task('4',null,{sort_order:1024})];
+  assert.deepEqual(buildTaskTree(rows,new Set(rows.map(t=>t.id)),new Set()).map(row=>row.task.id),['4','1','3','2']);
 });
