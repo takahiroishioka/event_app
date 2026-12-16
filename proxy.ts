@@ -45,10 +45,15 @@ export async function proxy(request: NextRequest) {
 
   const pathname = request.nextUrl.pathname;
 
+  const taskSpacePath = pathname === "/task-manager" || pathname.startsWith("/task-manager/");
+  const oldTaskSpaceEntry = (pathname === "/login" || pathname === "/signup") && request.nextUrl.searchParams.get("redirect")?.startsWith("/task-manager");
+  if (oldTaskSpaceEntry) return NextResponse.redirect(new URL("/taskspace/login", request.url));
+
   const isPublicEventDetail =
     /^\/events\/[^/]+\/?$/.test(pathname);
 
   const isPublicPage =
+    pathname === "/taskspace/login" || pathname === "/taskspace/auth" || pathname === "/taskspace/auth/callback" ||
     pathname === "/api/guest-reservations" ||
     pathname === "/" ||
     pathname === "/event-app-service" || pathname === "/event-app-service/" ||
@@ -65,7 +70,7 @@ export async function proxy(request: NextRequest) {
   if ((error || !user) && !isPublicPage) {
     const loginUrl = request.nextUrl.clone();
 
-    loginUrl.pathname = "/login";
+    loginUrl.pathname = taskSpacePath ? "/taskspace/login" : "/login";
     loginUrl.search = "";
     loginUrl.searchParams.set(
       "redirect",

@@ -89,6 +89,49 @@ try {
  const untimed=(await db.query("select all_day,start_time,end_time from public.task_manager_tasks where title='時間なし月次' and monthly_copy_month='2027-02-01'")).rows[0];
  assert.equal(untimed.all_day,true);assert.equal(untimed.start_time,'09:30:00');assert.equal(untimed.end_time,'10:45:00');
  console.log('PASS: untimed flag and stored times survive monthly copy');
+
+ await db.exec('reset role');
+ // A legacy account already owns data and has grants, but must not become a TaskSpace user automatically.
+ await db.exec(`set request.jwt.claim.sub='${third}';set role authenticated`);
+ const legacy=(await db.query("insert into public.task_manager_tasks(title) values('旧アカウントのタスク') returning id")).rows[0].id;
+ await db.exec('reset role');
+ await db.exec("alter table auth.users add column email text, add column raw_user_meta_data jsonb not null default '{}';update auth.users a set email=u.email,raw_user_meta_data=jsonb_build_object('name',u.name) from public.users u where u.id=a.id");
+ const memberSql=await readFile('supabase/migrations/20261216090000_taskspace_dedicated_members.sql','utf8');
+ await db.exec(memberSql);
+ await db.exec("update public.taskspace_registration_secret set registration_key='local-test-server-key'");
+ await db.exec(`set request.jwt.claim.sub='${owner}';set role authenticated`);
+ assert.equal((await db.query('select public.is_taskspace_member() v')).rows[0].v,true);
+ let overview=(await db.query('select public.get_taskspace_admin_overview() v')).rows[0].v;
+ assert.deepEqual(overview.users.map(user=>user.user_id),[owner]);
+ assert.equal((await db.query('select count(*)::int n from public.taskspace_members')).rows[0].n,0);
+ await assert.rejects(()=>db.query("select public.set_taskspace_user_access($1,$2,array['TS'],'{}','{}')",[third,owner]));
+ await db.exec(`set request.jwt.claim.sub='${third}'`);
+ assert.equal((await db.query('select public.is_taskspace_member() v')).rows[0].v,false);
+ assert.equal((await db.query('select * from public.task_manager_tasks')).rows.length,0);
+ await assert.rejects(()=>db.query("insert into public.task_manager_tasks(title) values('無許可の作成')"));
+ await assert.rejects(()=>db.query('select public.get_my_taskspace_context()'));
+ await assert.rejects(()=>db.query('insert into public.taskspace_members(user_id) values($1)',[third]));
+ await assert.rejects(()=>db.query('select * from public.taskspace_registration_secret'));
+ await assert.rejects(()=>db.query("select public.register_taskspace_member('wrong-key')"));
+ assert.equal((await db.query('select public.is_taskspace_member() v')).rows[0].v,false);
+ await db.query("select public.register_taskspace_member('local-test-server-key')");
+ await db.query("select public.register_taskspace_member('local-test-server-key')");
+ assert.equal((await db.query('select public.is_taskspace_member() v')).rows[0].v,true);
+ assert.ok((await db.query('select id from public.task_manager_tasks')).rows.some(row=>row.id===legacy));
+ assert.equal((await db.query('select public.get_my_taskspace_context() v')).rows[0].v.spaces[0].own,true);
+ await db.exec(`set request.jwt.claim.sub='${owner}'`);
+ overview=(await db.query('select public.get_taskspace_admin_overview() v')).rows[0].v;
+ assert.equal(overview.users.length,2);assert.ok(!overview.users.some(user=>user.user_id===other));
+ await db.exec('reset role');await db.exec(memberSql);
+ assert.equal((await db.query('select registration_key from public.taskspace_registration_secret')).rows[0].registration_key,'local-test-server-key');
+ assert.equal((await db.query('select count(*)::int n from public.taskspace_members')).rows[0].n,1);
+ const fresh='550e8400-e29b-41d4-a716-446655440077';
+ await db.query("insert into auth.users(id,email,raw_user_meta_data) values($1,'taskspace-only@test',jsonb_build_object('name','新規TaskSpace利用者'))",[fresh]);
+ await db.exec(`set request.jwt.claim.sub='${fresh}';set role authenticated`);await db.query("select public.register_taskspace_member('local-test-server-key')");
+ await db.exec(`set request.jwt.claim.sub='${owner}'`);
+ assert.ok((await db.query('select public.get_taskspace_admin_overview() v')).rows[0].v.users.some(user=>user.user_id===fresh&&user.email==='taskspace-only@test'));
+ await db.query("select public.set_taskspace_user_access($1,$2,array['TS'],'{}','{}')",[fresh,owner]);
+ console.log('PASS: unregistered legacy accounts rejected by RLS and context, admin exemption, filtered user list, private registration secret, no forged membership, dedicated registration, existing data preserved, idempotent rerun');
 }finally{await db.close();}
 
 });

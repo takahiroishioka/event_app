@@ -9,7 +9,7 @@ import { normalizeTaskTags } from "@/lib/task-manager";
 type Member = { user_id: string; name: string; email: string; is_admin: boolean };
 type Share = { owner_id: string; member_id: string; tags: string[]; edit_tags: string[]; hidden_tags: string[] };
 type Overview = { users: Member[]; shares: Share[]; tags: { owner_id: string; tag: string }[] };
-const SQL = "https://github.com/takahiroishioka/event_app/blob/main/supabase/migrations/20261215130000_taskspace_accounts_and_untimed_tasks.sql";
+const SQL = "https://github.com/takahiroishioka/event_app/blob/main/supabase/migrations/20261216090000_taskspace_dedicated_members.sql";
 const field = "rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm disabled:bg-neutral-100";
 
 export default function TaskSpaceAdmin() {
@@ -30,13 +30,13 @@ export default function TaskSpaceAdmin() {
   }, [router]);
   useEffect(() => { const timer = setTimeout(() => void load(), 0); return () => clearTimeout(timer); }, [load]);
   return <main className="min-h-screen bg-[#f6f7f3] px-4 py-8 text-neutral-800"><div className="mx-auto max-w-5xl">
-    <nav className="flex flex-wrap gap-5 text-sm text-blue-700"><Link href="/task-manager">← TaskSpace</Link><Link href="/admin/users">既存のユーザー管理</Link></nav>
+    <nav className="flex flex-wrap gap-5 text-sm text-blue-700"><Link href="/task-manager">← TaskSpace</Link><Link href="/taskspace/login">TaskSpace専用ログイン</Link></nav>
     <header className="my-6 rounded-2xl border border-neutral-200 bg-white p-6"><p className="text-xs tracking-widest text-neutral-500">TASKSPACE ADMIN</p><h1 className="my-3 text-2xl font-bold">ユーザー・共有権限</h1><p className="text-sm leading-7 text-neutral-500">タグを選び、表示するアカウントにチェックして保存します。未チェックは閲覧不可です。各アカウントの「権限区分」で、閲覧不可・閲覧のみ・編集可を明示して選べます。複数タグでは閲覧不可を優先します。</p>
     {overview && <div className="mt-5 flex flex-wrap gap-4"><label className="flex flex-col gap-2 text-sm">共有するタスクの所有者<select className={field} value={owner} onChange={e => setOwner(e.target.value)}>{overview.users.map(user => <option key={user.user_id} value={user.user_id}>{user.name}（{user.email}）</option>)}</select></label><label className="flex flex-col gap-2 text-sm">ユーザー検索<input className={field} value={search} onChange={e => setSearch(e.target.value)} placeholder="名前・メールアドレス" /></label></div>}</header>
     {error && <div role="alert" className="mb-5 rounded-xl bg-red-50 p-4 text-sm text-red-700">{error}<p className="mt-2"><a className="underline" href={SQL} target="_blank" rel="noopener noreferrer">共有権限用SQLを開く</a> · <button className="underline" onClick={() => void load()}>再読み込み</button></p></div>}
     {!overview && !error && <p>ユーザーを読み込んでいます…</p>}
     {overview && <TagAccounts key={owner} owner={owner} overview={overview} search={search} onSaved={load} />}
-    <p className="mt-6 text-xs leading-6 text-neutral-500">新しいメンバーは既存の登録画面からアカウント登録してください。所有者本人は常に自分のタスクを操作できます。タグ未設定のタスクや別タグの親・子タスクは自動共有しません。共有相手は作成・削除・タグ変更・階層変更・月次コピーをできません。</p>
+    <p className="mt-6 text-xs leading-6 text-neutral-500">この一覧にはTaskSpace専用ログインから利用を開始したアカウントと管理者だけを表示します。所有者本人は常に自分のタスクを操作できます。タグ未設定のタスクや別タグの親・子タスクは自動共有しません。共有相手は作成・削除・タグ変更・階層変更・月次コピーをできません。</p>
   </div></main>;
 }
 

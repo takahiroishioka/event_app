@@ -39,7 +39,7 @@ export default function DailyVertical({ tasks, date, onDate, onEdit, onNew, onSa
       if (last && item.start < Math.max(...last.map(value => value.end))) last.push(item);
       else groups.push([item]);
     }
-    return groups.filter(group => week && group.some(item => item.columns > 3));
+    return groups.filter(group => week && group.every(item => !item.task.parent_id) && group.some(item => item.columns > 3));
   });
   const minWidth = week ? 0 : Math.max(430, ...layout.map(item => item.columns * 175 + 58));
   const unscheduled = tasks.filter(task => !task.all_day && !task.start_date);
