@@ -9,7 +9,7 @@ import { normalizeTaskTags } from "@/lib/task-manager";
 type Member = { user_id: string; name: string; email: string; is_admin: boolean };
 type Share = { owner_id: string; member_id: string; tags: string[]; edit_tags: string[]; hidden_tags: string[] };
 type Overview = { users: Member[]; shares: Share[]; tags: { owner_id: string; tag: string }[] };
-const SQL = "https://github.com/takahiroishioka/event_app/blob/main/supabase/migrations/20261216090000_taskspace_dedicated_members.sql";
+const SQL = "https://github.com/takahiroishioka/event_app/blob/main/supabase/migrations/20261216100000_taskspace_members_without_key.sql";
 const field = "rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm disabled:bg-neutral-100";
 
 export default function TaskSpaceAdmin() {

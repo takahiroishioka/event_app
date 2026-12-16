@@ -132,6 +132,23 @@ try {
  assert.ok((await db.query('select public.get_taskspace_admin_overview() v')).rows[0].v.users.some(user=>user.user_id===fresh&&user.email==='taskspace-only@test'));
  await db.query("select public.set_taskspace_user_access($1,$2,array['TS'],'{}','{}')",[fresh,owner]);
  console.log('PASS: unregistered legacy accounts rejected by RLS and context, admin exemption, filtered user list, private registration secret, no forged membership, dedicated registration, existing data preserved, idempotent rerun');
+
+ await db.exec('reset role');
+ const withoutKey=await readFile('supabase/migrations/20261216100000_taskspace_members_without_key.sql','utf8');await db.exec(withoutKey);
+ assert.equal((await db.query("select has_function_privilege('authenticated','public.register_taskspace_member(text)','execute') v")).rows[0].v,false);
+ await db.exec(`set request.jwt.claim.sub='${other}';set role authenticated`);
+ assert.equal((await db.query('select public.is_taskspace_member() v')).rows[0].v,false);
+ assert.equal((await db.query('select * from public.taskspace_shares')).rows.length,0);
+ await assert.rejects(()=>db.query('select public.get_my_taskspace_context()'));
+ await assert.rejects(()=>db.query("select public.register_taskspace_member('local-test-server-key')"));
+ await db.query('select public.register_taskspace_member()');await db.query('select public.register_taskspace_member()');
+ assert.equal((await db.query('select public.is_taskspace_member() v')).rows[0].v,true);
+ assert.equal((await db.query('select user_id from public.taskspace_members')).rows.length,1);
+ await assert.rejects(()=>db.query('insert into public.taskspace_members(user_id) values($1)',[owner]));
+ await db.exec("reset role;set request.jwt.claim.sub='';set role anon");
+ await assert.rejects(()=>db.query('select public.register_taskspace_member()'));
+ await db.exec('reset role');await db.exec(withoutKey);
+ console.log('PASS: key-free self-registration, legacy key API disabled, own identity only, idempotency, anonymous rejection and upgrade rerun');
 }finally{await db.close();}
 
 });

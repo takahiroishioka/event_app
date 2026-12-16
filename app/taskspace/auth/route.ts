@@ -21,7 +21,6 @@ export async function POST(request: Request) {
   if (body.action !== "login" && body.action !== "signup") return NextResponse.json({ error: "操作を選択してください。" }, { status: 400 });
   if (typeof body.email !== "string" || typeof body.password !== "string" || !body.email.trim() || !body.password || body.email.length > 254 || body.password.length > 1024) return NextResponse.json({ error: "メールアドレスとパスワードを入力してください。" }, { status: 400 });
   if (body.action === "signup") {
-    if (!process.env.TASKSPACE_REGISTRATION_KEY) return NextResponse.json({ error: "TaskSpaceの利用開始設定が完了していません。管理者に連絡してください。" }, { status: 503 });
     if (typeof body.name !== "string" || !body.name.trim() || body.name.length > 100 || body.password.length < 8) return NextResponse.json({ error: "お名前と8文字以上のパスワードを入力してください。" }, { status: 400 });
     const { data, error } = await db.auth.signUp({ email: body.email.trim(), password: body.password, options: { data: { name: body.name.trim() }, emailRedirectTo: callback } });
     if (error) return NextResponse.json({ error: "登録できませんでした。入力内容を確認してください。" }, { status: 400 });
