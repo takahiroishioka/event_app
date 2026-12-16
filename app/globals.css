@@ -83,3 +83,10 @@ body:has([data-voice-site]) main {
 .bg-white[class*="rounded-"]:not(main):not(input):not(textarea):not(select):not(option):not(button):not(nav) {
   background-color: rgb(255 255 255 / 90%);
 }
+
+/* TaskSpace user management uses a plain background. */
+body:has([data-taskspace-admin]),
+body:has([data-taskspace-admin]) main {
+  background-image: none;
+  background-color: #f6f7f3;
+}
