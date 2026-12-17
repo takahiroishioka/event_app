@@ -100,7 +100,7 @@ export default function MasterManager() {
   const start = (currentPage - 1) * 50;
   const changeCount = preview ? preview.materials.added + preview.materials.changed + preview.suppliers.added + preview.suppliers.changed : 0;
   return <main data-taskspace-admin className="min-h-screen px-4 py-8 text-neutral-800 sm:px-6"><div className="mx-auto max-w-6xl space-y-6">
-    <nav className="flex flex-wrap gap-5 text-sm text-[#527ca1]"><Link href="/task-manager">← TaskSpace</Link><Link href="/admin/taskspace">ユーザー・共有権限</Link></nav>
+    <nav className="flex flex-wrap gap-5 text-sm text-[#527ca1]"><Link href="/task-manager">← TaskSpace</Link><Link href="/admin/taskspace">ユーザー・共有権限</Link><Link href="/admin/negotiations">商談進捗</Link></nav>
     <header><p className="text-xs tracking-widest text-neutral-500">TASKSPACE MASTERS</p><h1 className="mt-2 text-2xl font-bold">原料・仕入先マスタ</h1><p className="mt-3 text-sm leading-7 text-neutral-500">CSV・Excelを読み込み、追加と変更だけを反映します。原料は「原料コード＋仕入先コード」、仕入先は「仕入先コード」で照合します。ファイルにない行は削除しません。</p></header>
     {error && <div role="alert" className="rounded-xl bg-red-50 p-4 text-sm text-red-700">{error}{needsSQL && <p className="mt-2"><a href={SQL} target="_blank" rel="noopener noreferrer" className="underline">初期設定SQLを開く</a></p>}</div>}
     {notice && <p role="status" className="rounded-xl bg-green-50 p-4 text-sm text-green-800">{notice}</p>}
