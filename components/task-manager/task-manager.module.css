@@ -29,3 +29,6 @@
 .untimedCheck{display:flex;align-items:center;gap:8px;color:#7c8e6d;font-size:12px;margin:18px 0 14px}.untimedCheck input{width:16px;height:16px;accent-color:#527ca1}
 
 .hideCompleted{display:flex;align-items:center;gap:7px;min-height:30px;padding:4px 7px;font-size:11px;color:#87977b;cursor:pointer}.hideCompleted input{width:15px;height:15px;accent-color:#527ca1}
+
+.workspacePicker>a.mobileNav{display:none}
+@media(max-width:760px){.workspacePicker>a.mobileNav{display:inline-flex;margin-left:0}}
