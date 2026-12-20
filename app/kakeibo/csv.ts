@@ -14,6 +14,16 @@ export function decode(bytes: ArrayBuffer) {
   catch { return new TextDecoder("shift_jis", { fatal: true }).decode(bytes); }
 }
 
+export function repeatedEntries(entries: Transaction[], existing: Transaction[]) {
+  const seen = new Set(existing.map(keyOf));
+  return entries.filter(row => {
+    const key = keyOf(row);
+    if (seen.has(key)) return true;
+    seen.add(key);
+    return false;
+  });
+}
+
 function dateOf(input: string) {
   const normalized = input.normalize("NFKC");
   const match = normalized.match(/^(\d{4})[年./-](\d{1,2})[月./-](\d{1,2})日?$/)

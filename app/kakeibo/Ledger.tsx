@@ -6,6 +6,7 @@ import { createClient } from "@/lib/supabase/client";
 import Link from "next/link";
 import Import from "./Import";
 import { usePresets } from "./Presets";
+import { sameEntry, useDuplicateDialog } from "./DuplicateDialog";
 
 const presets = [
   ["コンビニ", "コンビニご飯", "食費", "浪費", Store],
@@ -14,7 +15,7 @@ const presets = [
   ["公共交通機関", "公共交通機関", "交通費", "消費", Bus],
 ] as const;
 const blank = { day: "", name: "", amount: "", kind: "支出", category: "", purpose: "", note: "" };
-type Entry = Omit<typeof blank, "day" | "amount"> & { amount: number; id: string; entry_date: string };
+type Entry = Omit<typeof blank, "day" | "amount"> & { amount: number; id: string; entry_date: string; fixed_id?: string | null };
 const yen = (n: number) => n.toLocaleString("ja-JP") + "円";
 const panel = "min-w-0 rounded-3xl border border-slate-200 bg-white/95 p-5 shadow-sm lg:p-4 xl:p-5";
 const field = "mt-1.5 block w-full min-w-0 rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-base font-normal focus:outline-blue-600";
@@ -22,6 +23,7 @@ const field = "mt-1.5 block w-full min-w-0 rounded-xl border border-slate-300 bg
 export default function Ledger({ owner, today }: { owner: string; today: string }) {
   const db = createClient();
   const custom = usePresets(owner);
+  const { modal, confirmDuplicates } = useDuplicateDialog();
   const [importing, setImporting] = useState(false);
   const [month, setMonth] = useState(today.slice(0, 7));
   const [draft, setDraft] = useState({ ...blank, day: String(Number(today.slice(-2))) });
@@ -32,6 +34,13 @@ export default function Ledger({ owner, today }: { owner: string; today: string 
   const [message, setMessage] = useState("");
   const [failed, setFailed] = useState(false);
   const form = useRef<HTMLFormElement>(null);
+  const dayInput = useRef<HTMLInputElement>(null);
+
+  function applyPreset(preset: Pick<typeof blank, "name" | "kind" | "category" | "purpose">) {
+    setDraft({ ...draft, ...preset });
+    dayInput.current?.focus();
+    dayInput.current?.select();
+  }
   const [year, m] = month.split("-").map(Number);
   const days = new Date(year, m, 0).getDate();
 
@@ -84,13 +93,20 @@ export default function Ledger({ owner, today }: { owner: string; today: string 
     setMessage("");
     try {
       const table = db.from("household_entries");
+      if (!removeId) {
+        const { data, error } = await db.from("household_entries").select("*")
+          .match({ user_id: owner, entry_date: record.entry_date, amount: record.amount, kind });
+        if (error) { setMessage("重複を確認できなかったため保存していません。もう一度お試しください。"); return; }
+        const matches = data.filter(row => row.id !== editing && sameEntry(row, record));
+        if (!await confirmDuplicates(matches, editing ? "更新" : "登録")) return;
+      }
       const query = removeId ? table.delete().eq("id", removeId).eq("user_id", owner)
         : editing ? table.update(record).eq("id", editing).eq("user_id", owner) : table.insert(record);
       const { error } = await query.select("id").single();
       if (error) throw error;
       setMessage(removeId ? "削除しました。" : editing ? "更新しました。" : name + "を登録しました。");
       if (!removeId) {
-        setDraft({ ...blank, note: editing ? "" : note });
+        setDraft(blank);
         setEditing("");
       }
       reload();
@@ -107,8 +123,12 @@ export default function Ledger({ owner, today }: { owner: string; today: string 
     }
   }
   return <main className="w-full space-y-5 px-4 py-7 text-slate-900 lg:px-6">
+    {modal}
     <div className="flex flex-wrap items-center justify-between gap-3">
-      <h1 className="text-3xl font-black">家計簿</h1>
+      <div className="flex items-center gap-4">
+        <h1 className="text-3xl font-black">家計簿</h1>
+        <Link className="rounded-xl bg-blue-600 px-4 py-3 text-sm font-bold text-white" href={"/kakeibo/fixed?month=" + month}>固定費一覧</Link>
+      </div>
       <fieldset disabled={busy || !!editing || importing} className="flex items-center gap-3 rounded-full bg-white px-2 font-bold shadow-sm">
         <button aria-label="前月" className="p-2" onClick={() => move(-1)}><ChevronLeft /></button>
         {year}年{m}月
@@ -136,16 +156,16 @@ export default function Ledger({ owner, today }: { owner: string; today: string 
         <fieldset disabled={busy || importing} className="grid min-w-0 grid-cols-2 gap-2 text-sm font-bold sm:grid-cols-4 lg:grid-cols-1">
             {presets.map(([label, name, category, purpose, Icon]) =>
               <button key={label} type="button" className="flex items-center justify-center gap-1 rounded-xl bg-blue-50 py-3 text-blue-800 hover:bg-blue-100"
-                onClick={() => setDraft({ ...draft, name, kind: "支出", category, purpose })}><Icon size={17}/>{label}</button>)}
+                onClick={() => applyPreset({ name, kind: "支出", category, purpose })}><Icon size={17}/>{label}</button>)}
             {custom.items.map(({ id, label, name, kind, category, purpose }) =>
               <button key={id} type="button" className="break-all rounded-xl bg-indigo-50 p-3 text-indigo-800"
-                onClick={() => setDraft({ ...draft, name, kind, category, purpose })}>{label}</button>)}
+                onClick={() => applyPreset({ name, kind, category, purpose })}>{label}</button>)}
         </fieldset>
       </section>
       <form ref={form} className={panel + " scroll-mt-24"} onSubmit={e => { e.preventDefault(); void save(); }}>
         <h2 className="mb-4 text-xl font-bold">{editing ? "明細を編集" : "収支を記録"}</h2>
         <fieldset disabled={busy || importing} className="grid min-w-0 grid-cols-2 gap-4 text-sm font-bold lg:gap-3">
-          <label>{year}年{m}月の日付<input required type="number" inputMode="numeric" placeholder="日" min={1} max={days} className={field} {...bind("day")}/></label>
+          <label>{year}年{m}月の日付<input ref={dayInput} required type="number" inputMode="numeric" placeholder="日" min={1} max={days} className={field} {...bind("day")}/></label>
           <label>区分<select className={field} {...bind("kind")}><option>支出</option><option>収入</option></select></label>
           <label className="col-span-2">名称<input required maxLength={150} className={field} {...bind("name")}/></label>
           <label className="col-span-2">税込金額（円）<input type="number" inputMode="numeric" required min={1} max={999999999} className={field} {...bind("amount")}/></label>
@@ -170,13 +190,14 @@ export default function Ledger({ owner, today }: { owner: string; today: string 
           </div>
           <div className="flex items-center justify-between gap-2 text-sm text-slate-600">
             <span className="break-all">{[row.kind, row.category, row.purpose].filter(Boolean).join(" ・ ")}</span>
+            {row.fixed_id ? <Link className="shrink-0 py-3 font-bold text-blue-700" href={"/kakeibo/fixed?month=" + month}>固定費を編集</Link> :
             <fieldset disabled={busy || !!editing || importing} className="flex shrink-0 disabled:opacity-40">
               <button aria-label={row.name+"を編集"} className="p-3 text-blue-700" onClick={() => {
                 setDraft({ ...row, day: String(Number(row.entry_date.slice(-2))), amount: String(row.amount) });
                 setEditing(row.id); setMessage(""); form.current?.scrollIntoView();
               }}><Pencil size={17}/></button>
               <button aria-label={row.name+"を削除"} className="p-3" onClick={() => void save(row.id)}><Trash2 size={17}/></button>
-            </fieldset>
+            </fieldset>}
           </div>
           {row.note && <p className="break-all text-sm text-slate-600">{row.note}</p>}
         </article>)}

@@ -3,11 +3,13 @@
 import { useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import type { Transaction } from "./csv";
+import { useDuplicateDialog } from "./DuplicateDialog";
 
 type Preview = { fresh: Transaction[]; duplicates: Transaction[]; errors: string[] };
 
 export default function Import({ owner, disabled, done, setImporting }: { owner: string; disabled: boolean; done: (month: string) => void; setImporting: (value: boolean) => void }) {
   const [preview, show] = useState<Preview | null>(null);
+  const { modal, confirmDuplicates } = useDuplicateDialog();
   const [status, tell] = useState("");
   const [busy, lock] = useState(false);
   const [include, toggle] = useState(false);
@@ -42,6 +44,9 @@ export default function Import({ owner, disabled, done, setImporting }: { owner:
   async function save() {
     if (!selected.length || busy) return;
     lock(true);
+    const { repeatedEntries } = await import("./csv");
+    const matches = repeatedEntries(selected, preview?.duplicates ?? []);
+    if (!await confirmDuplicates(matches, "追加登録")) { lock(false); return; }
     let count = 0;
     try {
       while (count < selected.length) {
@@ -61,6 +66,7 @@ export default function Import({ owner, disabled, done, setImporting }: { owner:
   }
   return <details className="rounded-2xl border border-slate-200 bg-white p-4 text-slate-900 shadow-sm">
     <summary onClick={e => { if (busy || preview) e.preventDefault(); }} className="cursor-pointer font-bold text-blue-700">CSVから過去の明細を取り込む</summary>
+    {modal}
     <p className="my-3 text-sm">Excelの見出しを含むCSV（UTF-8・Shift_JIS）を選択してください。複数年をまとめて取り込めます。</p>
     <a className="text-sm text-blue-700 underline" download="家計簿.csv" href={"data:text/csv;charset=utf-8," + encodeURIComponent("\uFEFF年月日,年,月,日,名称,区分,小計_税込,勘定区分,用途区分,備考\r\n")}>ひな形をダウンロード</a>
     <input className="my-3 block w-full text-sm file:mr-3 file:rounded-xl file:bg-blue-50 file:p-3 file:text-blue-800" aria-label="家計簿CSV" type="file" accept=".csv" disabled={disabled || busy}
