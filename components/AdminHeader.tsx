@@ -9,6 +9,7 @@ const menuItems = [
   { href: "/admin", label: "管理画面" },
   { href: "/admin/events", label: "イベント管理" },
   { href: "/admin/study-requests", label: "勉強会開催希望" },
+  { href: "/kakeibo?scope=business", label: "自分の経費管理" },
   { href: "/admin/participants", label: "参加者管理" },
   { href: "/admin/cancellations", label: "キャンセル申請" },
   { href: "/admin/users", label: "ユーザー一覧" },

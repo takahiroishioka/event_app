@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useState, useEffect } from "react";
 import { createClient } from "@/lib/supabase/client";
 
-type Preset = { id: string; label: string; name: string; kind: string; category: string; purpose: string };
+type Preset = { scope: string; id: string; label: string; name: string; kind: string; category: string; purpose: string };
 
 export function usePresets(owner: string) {
   const [items, setItems] = useState<Preset[]>([]);
@@ -37,7 +37,7 @@ export default function Presets({ owner }: { owner: string }) {
   async function change(data?: FormData, remove?: Preset) {
     if (busy || (remove && !confirm(remove.label + "をプリセットから削除しますか？"))) return;
     const value = (key: string) => String(data?.get(key) ?? "").trim();
-    const record = { user_id: owner, label: value("label"), name: value("name"), kind: value("kind"),
+    const record = { user_id: owner, scope: value("scope"), label: value("label"), name: value("name"), kind: value("kind"),
       category: value("category"), purpose: value("kind") === "支出" ? value("purpose") : "" };
     const table = createClient().from("household_presets");
     setBusy(true);
@@ -63,6 +63,7 @@ export default function Presets({ owner }: { owner: string }) {
       <fieldset disabled={busy || error} className="grid gap-4 font-bold sm:grid-cols-2">
         <label>ボタン名<input name="label" defaultValue={editing?.label} placeholder="カフェ" className={field} maxLength={30} required /></label>
         <label>明細の名称<input name="name" defaultValue={editing?.name} placeholder="スタバ" className={field} maxLength={150} required /></label>
+        <label>家計／経費<select name="scope" defaultValue={editing?.scope ?? "家計"} className={field}><option>家計</option><option>経費</option></select></label>
         <label>区分<select name="kind" value={kind} className={field} onChange={e => setKind(e.target.value)}><option>支出</option><option>収入</option></select></label>
         <label>勘定区分<input name="category" defaultValue={editing?.category} placeholder="食費" className={field} maxLength={60} required /></label>
         <label>用途区分（支出のみ）<input name="purpose" disabled={kind === "収入"} defaultValue={editing?.purpose} placeholder="消費" className={field} maxLength={60} required /></label>
@@ -72,7 +73,7 @@ export default function Presets({ owner }: { owner: string }) {
     </form>
     <p role="status">{message}</p>
     {items.map(item => <div key={item.id} className="flex flex-wrap items-center gap-3 rounded-2xl bg-white p-5 shadow-sm">
-      <div className="mr-auto break-all"><strong>{item.label}</strong><p className="text-sm">{[item.name,item.kind,item.category,item.purpose].filter(Boolean).join(" ・ ")}</p></div>
+      <div className="mr-auto break-all"><strong>{item.label}</strong><p className="text-sm">{[item.scope,item.name,item.kind,item.category,item.purpose].filter(Boolean).join(" ・ ")}</p></div>
       <button disabled={busy} onClick={() => { start(item); tell(""); window.scrollTo(0,0); }} className="text-blue-700">編集</button>
       <button disabled={busy || !!editing} onClick={() => void change(undefined,item)} className="text-red-700">削除</button>
     </div>)}

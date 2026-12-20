@@ -1,12 +1,12 @@
 import { read, utils } from "xlsx";
 
 export type Transaction = {
-  entry_date: string; name: string; kind: string; amount: number;
+  scope: string; entry_date: string; name: string; kind: string; amount: number;
   category: string; purpose: string; note: string;
 };
 
 export function keyOf(t: Transaction) {
-  return JSON.stringify([t.entry_date, t.name, t.kind, t.amount, t.category, t.purpose, t.note]);
+  return JSON.stringify([t.scope ?? '家計', t.entry_date, t.name, t.kind, t.amount, t.category, t.purpose, t.note]);
 }
 
 export function decode(bytes: ArrayBuffer) {
@@ -61,12 +61,13 @@ export function parseLedger(text: string) {
     const raw = String(row[price] ?? "").normalize("NFKC").replace(/^[¥\\]|円$|\s/g,"");
     const amount = /^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.0+)?$/.test(raw) ? Number(raw.replaceAll(",","")) : 0;
     const name = val("名称"), kind = val("区分"), category = val("勘定区分"), purpose = val("用途区分"), note = val("備考");
-    const issue = !date ? "年月日" : !["収入","支出"].includes(kind) ? "区分（収入・支出）"
+    const scope = val("家計/経費") || val("家計区分") || "家計";
+    const issue = !["家計","経費"].includes(scope) ? "家計/経費" : !date ? "年月日" : !["収入","支出"].includes(kind) ? "区分（収入・支出）"
       : !amount || amount > 999999999 ? "税込金額" : !name || name.length > 150 ? "名称"
       : !category || category.length > 60 ? "勘定区分" : (kind === "支出" && !purpose) || purpose.length > 60 ? "用途区分"
       : note.length > 1000 ? "備考" : "";
     if (issue) errors.push((i + 1) + "行目　" + issue + "を確認してください");
-    else entries.push({ entry_date: date, name, kind, amount, category, purpose, note });
+    else entries.push({ scope, entry_date: date, name, kind, amount, category, purpose, note });
   }
   return { entries, errors };
 }

@@ -14,19 +14,23 @@ const presets = [
   ["駐車場", "駐車場代", "交通費", "消費", CarFront],
   ["公共交通機関", "公共交通機関", "交通費", "消費", Bus],
 ] as const;
-const blank = { day: "", name: "", amount: "", kind: "支出", category: "", purpose: "", note: "" };
+const blank = { day: "", name: "", amount: "", kind: "支出", category: "", purpose: "", note: "", scope: "家計" };
+const tone = (scope: string) => scope === "経費"
+  ? "border-violet-200 bg-violet-100 text-violet-900 hover:bg-violet-200"
+  : "border-teal-200 bg-teal-100 text-teal-900 hover:bg-teal-200";
 type Entry = Omit<typeof blank, "day" | "amount"> & { amount: number; id: string; entry_date: string; fixed_id?: string | null };
 const yen = (n: number) => n.toLocaleString("ja-JP") + "円";
 const panel = "min-w-0 rounded-3xl border border-slate-200 bg-white/95 p-5 shadow-sm lg:p-4 xl:p-5";
 const field = "mt-1.5 block w-full min-w-0 rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-base font-normal focus:outline-blue-600";
 
-export default function Ledger({ owner, today }: { owner: string; today: string }) {
+export default function Ledger({ owner, today, initialFilter }: { owner: string; today: string; initialFilter: string }) {
   const db = createClient();
   const custom = usePresets(owner);
+  const [filter, setFilter] = useState(initialFilter);
   const { modal, confirmDuplicates } = useDuplicateDialog();
   const [importing, setImporting] = useState(false);
   const [month, setMonth] = useState(today.slice(0, 7));
-  const [draft, setDraft] = useState({ ...blank, day: String(Number(today.slice(-2))) });
+  const [draft, setDraft] = useState({ ...blank, scope: initialFilter === "経費" ? "経費" : "家計", day: String(Number(today.slice(-2))) });
   const [editing, setEditing] = useState("");
   const [rows, setRows] = useState<Entry[] | null>(null);
   const [revision, refresh] = useState(0);
@@ -36,7 +40,7 @@ export default function Ledger({ owner, today }: { owner: string; today: string 
   const form = useRef<HTMLFormElement>(null);
   const dayInput = useRef<HTMLInputElement>(null);
 
-  function applyPreset(preset: Pick<typeof blank, "name" | "kind" | "category" | "purpose">) {
+  function applyPreset(preset: Pick<typeof blank, "name" | "kind" | "category" | "purpose" | "scope">) {
     setDraft({ ...draft, ...preset });
     dayInput.current?.focus();
     dayInput.current?.select();
@@ -84,7 +88,7 @@ export default function Ledger({ owner, today }: { owner: string; today: string 
     if (busy || !rows) return;
     if (removeId && !window.confirm("この明細を削除しますか？")) return;
     const { day, amount, name, category, purpose, kind, note } = draft;
-    const record = { user_id: owner, entry_date: month + "-" + String(Number(day)).padStart(2, "0"),
+    const record = { user_id: owner, scope: draft.scope, entry_date: month + "-" + String(Number(day)).padStart(2, "0"),
       amount: Number(amount), name: name.trim(), category: category.trim(), purpose: kind === "支出" ? purpose.trim() : "", kind, note };
     if (!removeId && (!record.name || !record.category || (kind === "支出" && !record.purpose))) {
       setMessage("名称と区分は空白以外で入力してください。"); return;
@@ -106,7 +110,8 @@ export default function Ledger({ owner, today }: { owner: string; today: string 
       if (error) throw error;
       setMessage(removeId ? "削除しました。" : editing ? "更新しました。" : name + "を登録しました。");
       if (!removeId) {
-        setDraft(blank);
+        if (filter !== "すべて") setFilter(record.scope);
+        setDraft({ ...blank, scope: record.scope });
         setEditing("");
       }
       reload();
@@ -115,7 +120,8 @@ export default function Ledger({ owner, today }: { owner: string; today: string 
   }
   let income = 0, expense = 0;
   const totals = new Map<string, number>();
-  for (const row of rows ?? []) {
+  const visible = rows?.filter(row => filter === "すべて" || (row.scope ?? "家計") === filter);
+  for (const row of visible ?? []) {
     if (row.kind === "収入") income += row.amount;
     else {
       expense += row.amount;
@@ -137,6 +143,13 @@ export default function Ledger({ owner, today }: { owner: string; today: string 
       </fieldset>
     </div>
     <section className="rounded-3xl bg-linear-to-br from-slate-950 to-blue-900 p-5 text-white sm:p-7">
+      <div className="mb-4 flex gap-2">
+        {["すべて","家計","経費"].map(scope => <button key={scope} aria-pressed={filter === scope}
+          disabled={busy || importing} onClick={() => {
+            setFilter(scope);
+            if (!editing && scope !== "すべて") setDraft({ ...draft, scope });
+          }} className={"rounded-full px-5 py-2 text-sm font-bold " + (filter === scope ? "bg-white text-blue-950" : "bg-white/15 text-white")}>{scope}</button>)}
+      </div>
       <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
         {([["収支", income - expense], ["収入", income], ["支出", expense]] as const).map(([label, value], i) =>
           <div key={label} className={i === 0 ? "col-span-2 sm:col-span-1" : ""}><div className="text-sm text-blue-100">{label}</div>
@@ -156,11 +169,11 @@ export default function Ledger({ owner, today }: { owner: string; today: string 
         {custom.error && <p className="mb-3 text-sm text-red-700">追加プリセットを読み込めませんでした。<button type="button" onClick={custom.reload}>再読み込み</button></p>}
         <fieldset disabled={busy || importing} className="grid min-w-0 grid-cols-2 gap-2 text-sm font-bold sm:grid-cols-4 lg:grid-cols-1">
             {presets.map(([label, name, category, purpose, Icon]) =>
-              <button key={label} type="button" className="flex items-center justify-center gap-1 rounded-xl bg-blue-50 py-3 text-blue-800 hover:bg-blue-100"
-                onClick={() => applyPreset({ name, kind: "支出", category, purpose })}><Icon size={17}/>{label}</button>)}
-            {custom.items.map(({ id, label, name, kind, category, purpose }) =>
-              <button key={id} type="button" className="break-all rounded-xl bg-indigo-50 p-3 text-indigo-800"
-                onClick={() => applyPreset({ name, kind, category, purpose })}>{label}</button>)}
+              <button key={label} type="button" className={"flex flex-wrap items-center justify-center gap-1 rounded-xl border p-2 " + tone(draft.scope)}
+                onClick={() => applyPreset({ name, kind: "支出", category, purpose, scope: draft.scope })}><Icon size={17}/>{label}<small>{draft.scope}</small></button>)}
+            {custom.items.map(({ id, label, name, kind, category, purpose, scope = "家計" }) =>
+              <button key={id} type="button" className={"break-all rounded-xl border p-2 " + tone(scope)}
+                onClick={() => applyPreset({ name, kind, category, purpose, scope })}>{label} <small>{scope}</small></button>)}
         </fieldset>
       </section>
       <form ref={form} className={panel + " scroll-mt-24"} onSubmit={e => { e.preventDefault(); void save(); }}
@@ -179,6 +192,9 @@ export default function Ledger({ owner, today }: { owner: string; today: string 
         <fieldset disabled={busy || importing} className="grid min-w-0 grid-cols-2 gap-4 text-sm font-bold lg:gap-3">
           <label>{year}年{m}月の日付<input ref={dayInput} required type="number" inputMode="numeric" placeholder="日" min={1} max={days} className={field} {...bind("day")}/></label>
           <label>区分<select className={field} {...bind("kind")}><option>支出</option><option>収入</option></select></label>
+          <div className="col-span-2 flex gap-2">{["家計","経費"].map(scope =>
+            <button type="button" key={scope} aria-pressed={draft.scope === scope} onClick={() => setDraft({...draft,scope})}
+              className={"flex-1 rounded-xl border py-2 " + (draft.scope === scope ? tone(scope) + " ring-2 ring-current" : "border-slate-200 text-slate-500")}>{scope}</button>)}</div>
           <label className="col-span-2">名称<input required maxLength={150} className={field} {...bind("name")}/></label>
           <label className="col-span-2">税込金額（円）<input type="number" inputMode="numeric" required min={1} max={999999999} className={field} {...bind("amount")}/></label>
           <label>勘定区分<input required list="categories" maxLength={60} className={field} {...bind("category")}/></label>
@@ -187,21 +203,21 @@ export default function Ledger({ owner, today }: { owner: string; today: string 
           <datalist id="purposes"><option value="消費"/><option value="浪費"/><option value="投資"/></datalist>
           <label className="col-span-2">備考（任意）<input maxLength={1000} className={field} {...bind("note")}/></label>
           <button type="submit" disabled={!rows} className="col-span-2 rounded-xl bg-blue-600 py-3 text-base text-white disabled:opacity-50">{busy ? "処理中…" : editing ? "更新する" : "確定して追加"}</button>
-          {editing && <button type="button" className="col-span-2" onClick={() => { setEditing(""); setDraft(blank); }}>編集をやめる</button>}
+          {editing && <button type="button" className="col-span-2" onClick={() => { setEditing(""); setDraft({...blank, scope: filter === "経費" ? "経費" : "家計"}); }}>編集をやめる</button>}
         </fieldset>
         <p role="status" className="mt-2 text-sm">{message}</p>
       </form>
       <section className={panel}>
-        <h2 className="text-xl font-bold">{m}月の明細 {rows && <small className="text-slate-500">{rows.length}件</small>}</h2>
+        <h2 className="text-xl font-bold">{m}月の明細 {visible && <small className="text-slate-500">{filter}・{visible.length}件</small>}</h2>
         {!rows && !failed && <p className="py-6">読み込み中…</p>}
-        {rows?.length === 0 && <p className="py-8 text-center text-slate-500">この月の明細はまだありません。</p>}
-        {rows?.map(row => <article key={row.id} className="mt-4 border-t border-slate-200 pt-4">
+        {visible?.length === 0 && <p className="py-8 text-center text-slate-500">該当する明細はありません。</p>}
+        {visible?.map(row => <article key={row.id} className="mt-4 border-t border-slate-200 pt-4">
           <div className="flex items-start justify-between gap-3">
             <strong className="break-all">{Number(row.entry_date.slice(-2))}日　{row.name}</strong>
             <strong className={row.kind === "収入" ? "shrink-0 text-teal-700" : "shrink-0"}>{row.kind === "収入" ? "＋" : "−"}{yen(row.amount)}</strong>
           </div>
           <div className="flex items-center justify-between gap-2 text-sm text-slate-600">
-            <span className="break-all">{[row.kind, row.category, row.purpose].filter(Boolean).join(" ・ ")}</span>
+            <span className="break-all"><b className={"mr-2 rounded-md px-2 py-1 text-xs " + tone(row.scope)}>{row.scope ?? "家計"}</b>{[row.kind, row.category, row.purpose].filter(Boolean).join(" ・ ")}</span>
             {row.fixed_id ? <Link className="shrink-0 py-3 font-bold text-blue-700" href={"/kakeibo/fixed?month=" + month}>固定費を編集</Link> :
             <fieldset disabled={busy || !!editing || importing} className="flex shrink-0 disabled:opacity-40">
               <button aria-label={row.name+"を編集"} className="p-3 text-blue-700" onClick={() => {

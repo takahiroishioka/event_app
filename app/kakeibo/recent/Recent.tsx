@@ -9,7 +9,7 @@ import type { Transaction } from "../csv";
 
 const control = "rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm";
 const button = control + " font-bold text-blue-800 disabled:opacity-40";
-const widths = { month: "w-40", day: "w-16", name: "w-48", kind: "w-24", amount: "w-32", category: "w-32", purpose: "w-28", note: "w-56" };
+const widths = { month: "w-40", day: "w-16", name: "w-48", scope: "w-24", kind: "w-24", amount: "w-32", category: "w-32", purpose: "w-28", note: "w-56" };
 const stamp = new Intl.DateTimeFormat("ja-JP", { timeZone: "Asia/Tokyo", dateStyle: "short", timeStyle: "medium" });
 const pageSize = 50;
 
@@ -20,6 +20,7 @@ function Editor({ field, value, update, prefix }: {
     " rounded-md border border-transparent px-2 py-2 hover:border-slate-300 focus:bg-white focus:outline-blue-600",
     onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => update(e.target.value) };
   if (field === "note") return <textarea {...props} rows={1} maxLength={1000} placeholder="備考" />;
+  if (field === "scope") return <select {...props}><option>家計</option><option>経費</option></select>;
   if (field === "kind") return <select {...props}><option>支出</option><option>収入</option></select>;
   return <input {...props} type={field === "month" ? "month" : "text"}
     inputMode={field === "day" || field === "amount" ? "numeric" : undefined}
@@ -133,7 +134,7 @@ export default function Recent({ owner }: { owner: string }) {
       for (const {row,next} of preview) {
         tell("保存中　"+saved.size+" / "+preview.length+"件");
         const original = { entry_date:row.entry_date, name:row.name, kind:row.kind, amount:row.amount,
-          category:row.category, purpose:row.purpose, note:row.note };
+          scope:row.scope, category:row.category, purpose:row.purpose, note:row.note };
         const {error} = await db.from("household_entries").update(next)
           .match({user_id:owner,id:row.id,...original}).select("id").single();
         if (error) throw error;
@@ -164,7 +165,7 @@ export default function Recent({ owner }: { owner: string }) {
         <button className={button} onClick={() => select(new Set(editable.map(r=>r.id)))}>表示分を選択</button>
         <button className={button} onClick={() => select(new Set())}>選択解除</button>
         <select aria-label="一括変更する項目" className={control} value={field} onChange={e => {
-          setField(e.target.value as Field); setValue(e.target.value === "kind" ? "支出" : "");
+          setField(e.target.value as Field); setValue(e.target.value === "kind" ? "支出" : e.target.value === "scope" ? "家計" : "");
         }}>{fields.map(f => <option key={f} value={f}>{labels[f]}</option>)}</select>
         <div className="rounded-lg border border-slate-300"><Editor prefix="変更先の" field={field} value={value} update={setValue}/></div>
         <button className={button} disabled={!selected.size || (field === "month" ? !lastDay(value) : field !== "note" && !value.trim())}
@@ -199,7 +200,7 @@ export default function Recent({ owner }: { owner: string }) {
                 }}/><button className="ml-2 py-2 text-xs text-blue-700" onClick={() => select(new Set(rows.slice(0,i+1).filter(r=>!r.fixed_id).map(r=>r.id)))}>ここまで</button></>}
               </td>
               <td className="border-b border-slate-200 px-2 text-xs text-slate-600">{i+1}. {stamp.format(new Date(row.created_at))}</td>
-              {row.fixed_id ? <td colSpan={9} className="p-3">{row.entry_date}　{row.name}　{row.amount.toLocaleString("ja-JP")}円　
+              {row.fixed_id ? <td colSpan={10} className="p-3">{row.entry_date}　{row.scope}　{row.name}　{row.amount.toLocaleString("ja-JP")}円　
                 <Link className="text-blue-700 underline" target="_blank" href={"/kakeibo/fixed?month="+original.month}>固定費一覧で編集</Link></td> : <>
                 {fields.map(f => <td key={f} className={"border-b border-l border-slate-200 p-1 "+(draft[f] !== original[f] ? "bg-amber-100" : "")}>
                   <Editor field={f} prefix={(i+1)+"行目の"} value={draft[f]} update={v => apply([row],f,v)}/>

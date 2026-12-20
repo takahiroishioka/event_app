@@ -68,18 +68,18 @@ export default function Import({ owner, disabled, done, setImporting }: { owner:
     <summary onClick={e => { if (busy || preview) e.preventDefault(); }} className="cursor-pointer font-bold text-blue-700">CSVから過去の明細を取り込む</summary>
     {modal}
     <p className="my-3 text-sm">Excelの見出しを含むCSV（UTF-8・Shift_JIS）を選択してください。複数年をまとめて取り込めます。</p>
-    <a className="text-sm text-blue-700 underline" download="家計簿.csv" href={"data:text/csv;charset=utf-8," + encodeURIComponent("\uFEFF年月日,年,月,日,名称,区分,小計_税込,勘定区分,用途区分,備考\r\n")}>ひな形をダウンロード</a>
+    <a className="text-sm text-blue-700 underline" download="家計簿.csv" href={"data:text/csv;charset=utf-8," + encodeURIComponent("\uFEFF年月日,年,月,日,名称,区分,小計_税込,勘定区分,用途区分,備考,家計/経費\r\n")}>ひな形をダウンロード</a>
     <input className="my-3 block w-full text-sm file:mr-3 file:rounded-xl file:bg-blue-50 file:p-3 file:text-blue-800" aria-label="家計簿CSV" type="file" accept=".csv" disabled={disabled || busy}
       onChange={e => { const file = e.target.files?.[0]; e.target.value = ""; if (file) void load(file); }}/>
     <p role="status" className="break-all">{status}</p>
     {preview && <div className="mt-3 space-y-3 text-sm">
       {!!preview.errors.length ? <div className="max-h-52 overflow-auto text-red-700">{preview.errors.map(msg => <p key={msg}>{msg}</p>)}</div> : <>
         {!!preview.duplicates.length && <details><summary className="cursor-pointer">登録済みと一致する明細　{preview.duplicates.length}件（通常は除外）</summary>
-          <div className="max-h-44 overflow-auto">{preview.duplicates.map((t,i) => <p key={i}>{t.entry_date}　{t.name}　{t.amount}円</p>)}</div>
+          <div className="max-h-44 overflow-auto">{preview.duplicates.map((t,i) => <p key={i}>{t.entry_date}　{t.scope}　{t.name}　{t.amount}円</p>)}</div>
           <label><input type="checkbox" checked={include} disabled={busy} onChange={e=>toggle(e.target.checked)}/> 一致した明細も追加する（二重登録に注意）</label></details>}
         {!!selected.length && <>
           <p>{dates[0]} 〜 {dates[dates.length-1]}　収入 {total("収入")}円 ／ 支出 {total("支出")}円</p>
-          <div className="max-h-52 overflow-auto rounded-xl bg-slate-50 p-3">{selected.map((t,i) => <p className="break-all border-b border-slate-200 py-2" key={i}>{[t.entry_date,t.name,t.kind,t.amount.toLocaleString("ja-JP")+"円",t.category,t.purpose,t.note].filter(Boolean).join("　")}</p>)}</div>
+          <div className="max-h-52 overflow-auto rounded-xl bg-slate-50 p-3">{selected.map((t,i) => <p className="break-all border-b border-slate-200 py-2" key={i}>{[t.entry_date,t.scope,t.name,t.kind,t.amount.toLocaleString("ja-JP")+"円",t.category,t.purpose,t.note].filter(Boolean).join("　")}</p>)}</div>
           <button disabled={disabled || busy} className="rounded-xl bg-blue-600 px-5 py-3 font-bold text-white disabled:opacity-50" onClick={save}>{selected.length}件を取り込む</button>
         </>}
       </>}

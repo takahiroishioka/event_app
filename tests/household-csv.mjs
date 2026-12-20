@@ -8,6 +8,11 @@ const csv = ["","","","",header,",,,2026/11/30,2026,12,,,,,,,","","",header,expe
 const { entries, errors } = parseLedger(decode(new TextEncoder().encode("\uFEFF"+csv).buffer));
 assert.deepEqual(errors, []);
 assert.equal(entries.length, 3);
+assert.equal(entries[0].scope, "家計");
+const business = parseLedger(header + ",家計／経費\n" + expense + ",経費");
+assert.equal(business.entries[0].scope, "経費");
+assert.equal(compare(business.entries, entries).duplicates.length, 0);
+assert.equal(parseLedger(header + ",家計/経費\n" + expense + ",誤記").errors.length, 1);
 assert.equal(entries[0].amount, 1200);
 assert.equal(entries[0].note, "合宿,朝活");
 assert.equal(entries[2].entry_date, "2025-01-03");

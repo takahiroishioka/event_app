@@ -33,7 +33,7 @@ export function useDuplicateDialog() {
     <p className="my-3 text-sm">同じ内容の明細が{matches.length}件あります。このまま{action}しますか？</p>
     <div className="max-h-[45dvh] space-y-2 overflow-y-auto">
       {matches.map((row,i) => <div key={i} className="rounded-xl bg-slate-100 p-4 text-sm">
-        <p>{row.entry_date.replaceAll("-", "/")}　{row.kind}</p>
+        <p>{row.entry_date.replaceAll("-", "/")}　{row.scope ?? '家計'}　{row.kind}</p>
         <div className="my-2 flex justify-between gap-3 text-lg font-bold">
           <span className="break-all">{row.name}</span><span className="shrink-0">{row.amount.toLocaleString("ja-JP")}円</span>
         </div>
@@ -50,6 +50,6 @@ export function useDuplicateDialog() {
 }
 
 export function sameEntry(a: Transaction, b: Transaction) {
-  return a.entry_date === b.entry_date && a.name === b.name && a.kind === b.kind &&
+  return (a.scope ?? '家計') === (b.scope ?? '家計') && a.entry_date === b.entry_date && a.name === b.name && a.kind === b.kind &&
     a.amount === b.amount && a.category === b.category && a.purpose === b.purpose && a.note === b.note;
 }

@@ -6,7 +6,7 @@ import { createClient } from "@/lib/supabase/client";
 import { paymentDate, parseAmount } from "./amount";
 import { sameEntry, useDuplicateDialog } from "../DuplicateDialog";
 
-type Cost = { id: string; name: string; category: string; purpose: string; payment_day: number };
+type Cost = { scope: string; id: string; name: string; category: string; purpose: string; payment_day: number };
 type Amounts = Record<string, number>;
 const yen = (value: number) => value.toLocaleString("ja-JP") + "円";
 const field = "mt-1 block w-full rounded-lg border border-slate-300 bg-white p-2.5 font-normal";
@@ -111,7 +111,7 @@ export default function FixedCosts({ owner, month }: { owner: string; month: str
       const current = data.find(row => row.fixed_id === cost.id);
       const candidate = current ? { ...current, amount } : {
         entry_date: paymentDate(m,cost.payment_day), name: cost.name, category: cost.category,
-        purpose: cost.purpose, kind: "支出", amount, note: "",
+        scope: cost.scope, purpose: cost.purpose, kind: "支出", amount, note: "",
       };
       const matches = data.filter(row => row.fixed_id !== cost.id && sameEntry(row,candidate));
       if (!await confirmDuplicates(matches, current ? "更新" : "登録")) return null;
@@ -119,7 +119,7 @@ export default function FixedCosts({ owner, month }: { owner: string; month: str
     const query = !amount ? table.delete().match(match).eq("amount",values[key])
       : values[key] ? table.update({ amount }).match(match).eq("amount",values[key])
       : table.insert({ ...match, amount, name: cost.name, entry_date: paymentDate(m,cost.payment_day),
-        category: cost.category, purpose: cost.purpose, kind: "支出" });
+        scope: cost.scope, category: cost.category, purpose: cost.purpose, kind: "支出" });
     const { error } = await query.select("id").single();
     if (error) { tell("保存できませんでした。入力を控えてから再読み込みし、金額を確認してください。"); return false; }
     setValues(old => {
@@ -134,7 +134,7 @@ export default function FixedCosts({ owner, month }: { owner: string; month: str
   async function saveItem(form: HTMLFormElement) {
     const data = new FormData(form);
     const text = (key: string) => String(data.get(key) ?? "").trim();
-    const record = { user_id: owner, name: text("name"), category: text("category"),
+    const record = { user_id: owner, scope: text("scope"), name: text("name"), category: text("category"),
       purpose: text("purpose"), payment_day: Number(text("day")) };
     setWriting(true);
     const table = db.from("household_fixed_costs");
@@ -160,8 +160,9 @@ export default function FixedCosts({ owner, month }: { owner: string; month: str
       <p role="alert">固定費を読み込めませんでした。<button className="underline" onClick={() => changeYear(year)}>再読み込み</button></p> : <>
       <form key={editing?.id ?? "new"} className="rounded-2xl bg-white p-5 shadow-sm" onSubmit={e => { e.preventDefault(); void saveItem(e.currentTarget); }}>
         <h2 className="mb-3 text-lg font-bold">{editing ? "項目を編集（登録済みの明細は変更されません）" : "固定費の項目を追加"}</h2>
-        <fieldset disabled={locked} className="grid items-end gap-3 text-sm font-bold sm:grid-cols-2 lg:grid-cols-[2fr_1fr_1fr_1fr_auto]">
+        <fieldset disabled={locked} className="grid items-end gap-3 text-sm font-bold sm:grid-cols-2 lg:grid-cols-[2fr_1fr_1fr_1fr_1fr_auto]">
           <label>名称<input className={field} name="name" required maxLength={150} defaultValue={editing?.name} placeholder="家賃、電気代など"/></label>
+          <label>家計／経費<select className={field} name="scope" defaultValue={editing?.scope ?? "家計"}><option>家計</option><option>経費</option></select></label>
           <label>勘定区分<input className={field} name="category" required maxLength={60} defaultValue={editing?.category ?? "インフラ"}/></label>
           <label>用途区分<input className={field} name="purpose" required maxLength={60} defaultValue={editing?.purpose ?? "消費"}/></label>
           <label>支払日<select className={field} name="day" defaultValue={editing?.payment_day ?? 31}>
@@ -188,7 +189,7 @@ export default function FixedCosts({ owner, month }: { owner: string; month: str
             <tbody>{items.map(cost => <tr key={cost.id} className="hover:bg-blue-50/50">
               <th className="sticky left-0 z-10 max-w-56 border-b border-r border-slate-200 bg-white p-3 text-left">
                 <button disabled={locked} className="break-all text-blue-800 underline" onClick={() => { edit(cost); window.scrollTo(0,0); }}>{cost.name}</button>
-                <div className="break-all text-xs font-normal text-slate-500">{cost.category}・{cost.purpose} ／ {cost.payment_day === 31 ? "月末" : cost.payment_day+"日"}</div>
+                <div className="break-all text-xs font-normal text-slate-500">{cost.scope}・{cost.category}・{cost.purpose} ／ {cost.payment_day === 31 ? "月末" : cost.payment_day+"日"}</div>
               </th>
               {months.map(m => <Cell key={m} month={m} cost={cost} value={values[cost.id+m]}
                 save={amount => saveAmount(cost,m,amount)} mark={dirty => setPending(old => {
