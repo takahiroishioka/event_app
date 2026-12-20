@@ -125,8 +125,9 @@ export default function Ledger({ owner, today }: { owner: string; today: string 
   return <main className="w-full space-y-5 px-4 py-7 text-slate-900 lg:px-6">
     {modal}
     <div className="flex flex-wrap items-center justify-between gap-3">
-      <div className="flex items-center gap-4">
+      <div className="flex flex-wrap items-center gap-3">
         <h1 className="text-3xl font-black">家計簿</h1>
+        <Link className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm font-bold text-blue-800" href="/kakeibo/recent">直近の一括編集</Link>
         <Link className="rounded-xl bg-blue-600 px-4 py-3 text-sm font-bold text-white" href={"/kakeibo/fixed?month=" + month}>固定費一覧</Link>
       </div>
       <fieldset disabled={busy || !!editing || importing} className="flex items-center gap-3 rounded-full bg-white px-2 font-bold shadow-sm">
@@ -162,7 +163,18 @@ export default function Ledger({ owner, today }: { owner: string; today: string 
                 onClick={() => applyPreset({ name, kind, category, purpose })}>{label}</button>)}
         </fieldset>
       </section>
-      <form ref={form} className={panel + " scroll-mt-24"} onSubmit={e => { e.preventDefault(); void save(); }}>
+      <form ref={form} className={panel + " scroll-mt-24"} onSubmit={e => { e.preventDefault(); void save(); }}
+        onKeyDown={e => {
+          if (e.key !== "Enter" || e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
+          if (e.repeat) { e.preventDefault(); return; }
+          if (!(e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement)) return;
+          e.preventDefault();
+          const fields = Array.from(e.currentTarget.querySelectorAll<HTMLElement>(
+            'input:enabled, select:enabled, button[type="submit"]:enabled'
+          ));
+          const index = fields.indexOf(e.target);
+          if (index >= 0) fields[index + (e.shiftKey ? -1 : 1)]?.focus();
+        }}>
         <h2 className="mb-4 text-xl font-bold">{editing ? "明細を編集" : "収支を記録"}</h2>
         <fieldset disabled={busy || importing} className="grid min-w-0 grid-cols-2 gap-4 text-sm font-bold lg:gap-3">
           <label>{year}年{m}月の日付<input ref={dayInput} required type="number" inputMode="numeric" placeholder="日" min={1} max={days} className={field} {...bind("day")}/></label>
@@ -174,7 +186,7 @@ export default function Ledger({ owner, today }: { owner: string; today: string 
           {draft.kind === "支出" && <label>用途区分<input required list="purposes" maxLength={60} className={field} {...bind("purpose")}/></label>}
           <datalist id="purposes"><option value="消費"/><option value="浪費"/><option value="投資"/></datalist>
           <label className="col-span-2">備考（任意）<input maxLength={1000} className={field} {...bind("note")}/></label>
-          <button disabled={!rows} className="col-span-2 rounded-xl bg-blue-600 py-3 text-base text-white disabled:opacity-50">{busy ? "処理中…" : editing ? "更新する" : "確定して追加"}</button>
+          <button type="submit" disabled={!rows} className="col-span-2 rounded-xl bg-blue-600 py-3 text-base text-white disabled:opacity-50">{busy ? "処理中…" : editing ? "更新する" : "確定して追加"}</button>
           {editing && <button type="button" className="col-span-2" onClick={() => { setEditing(""); setDraft(blank); }}>編集をやめる</button>}
         </fieldset>
         <p role="status" className="mt-2 text-sm">{message}</p>

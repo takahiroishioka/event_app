@@ -9,6 +9,7 @@ export function useDuplicateDialog() {
   const resolve = useRef<((accepted: boolean) => void) | null>(null);
   const [matches, setMatches] = useState<Transaction[]>([]);
   const [action, setAction] = useState("");
+  const cancel = useRef<HTMLButtonElement>(null);
 
   function confirmDuplicates(rows: Transaction[], label: string) {
     if (!rows.length) return Promise.resolve(true);
@@ -17,6 +18,7 @@ export function useDuplicateDialog() {
     setAction(label);
     dialog.current.returnValue = "";
     dialog.current.showModal();
+    cancel.current?.focus();
     return new Promise<boolean>(accept => { resolve.current = accept; });
   }
 
@@ -40,7 +42,7 @@ export function useDuplicateDialog() {
       </div>)}
     </div>
     <form method="dialog" className="mt-5 grid gap-2 sm:grid-cols-2">
-      <button value="cancel" className="rounded-xl border border-slate-300 py-3 font-bold">入力に戻る</button>
+      <button ref={cancel} value="cancel" className="rounded-xl border border-slate-300 py-3 font-bold">入力に戻る</button>
       <button value="continue" className="rounded-xl bg-blue-600 py-3 font-bold text-white">そのまま{action}する</button>
     </form>
   </dialog>;
