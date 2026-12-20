@@ -16,7 +16,7 @@ const presets = [
 const blank = { day: "", name: "", amount: "", kind: "支出", category: "", purpose: "", note: "" };
 type Entry = Omit<typeof blank, "day" | "amount"> & { amount: number; id: string; entry_date: string };
 const yen = (n: number) => n.toLocaleString("ja-JP") + "円";
-const panel = "rounded-3xl border border-slate-200 bg-white/95 p-5 shadow-sm sm:p-7";
+const panel = "min-w-0 rounded-3xl border border-slate-200 bg-white/95 p-5 shadow-sm lg:p-4 xl:p-5";
 const field = "mt-1.5 block w-full min-w-0 rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-base font-normal focus:outline-blue-600";
 
 export default function Ledger({ owner, today }: { owner: string; today: string }) {
@@ -106,7 +106,7 @@ export default function Ledger({ owner, today }: { owner: string; today: string 
       totals.set(row.purpose, (totals.get(row.purpose) ?? 0) + row.amount);
     }
   }
-  return <main className="mx-auto w-full max-w-6xl space-y-5 px-4 py-7 text-slate-900">
+  return <main className="w-full space-y-5 px-4 py-7 text-slate-900 lg:px-6">
     <div className="flex flex-wrap items-center justify-between gap-3">
       <h1 className="text-3xl font-black">家計簿</h1>
       <fieldset disabled={busy || !!editing || importing} className="flex items-center gap-3 rounded-full bg-white px-2 font-bold shadow-sm">
@@ -128,20 +128,23 @@ export default function Ledger({ owner, today }: { owner: string; today: string 
       setMonth(value); setDraft({ ...draft, day: "" }); setMessage(""); reload();
     }} />
     {failed && <p role="alert" className="rounded-xl bg-red-50 p-4 text-red-800">明細を読み込めませんでした。 <button onClick={reload} className="underline">再読み込み</button></p>}
-    <div className="grid items-start gap-5 lg:grid-cols-[2fr_3fr]">
-      <form ref={form} className={panel + " scroll-mt-24"} onSubmit={e => { e.preventDefault(); void save(); }}>
-        <h2 className="mb-4 text-xl font-bold">{editing ? "明細を編集" : "収支を記録"}</h2>
+    <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[clamp(11rem,16vw,16rem)_clamp(19rem,25vw,25rem)_minmax(0,1fr)]">
+      <section className={panel}>
+        <h2 className="mb-2 text-xl font-bold">プリセット</h2>
         <Link href="/kakeibo/presets" className="mb-3 inline-block text-sm font-bold text-blue-700 underline">プリセット管理</Link>
         {custom.error && <p className="mb-3 text-sm text-red-700">追加プリセットを読み込めませんでした。<button type="button" onClick={custom.reload}>再読み込み</button></p>}
-        <fieldset disabled={busy || importing} className="grid min-w-0 grid-cols-2 gap-4 text-sm font-bold">
-          <div className="col-span-2 grid grid-cols-2 gap-2">
+        <fieldset disabled={busy || importing} className="grid min-w-0 grid-cols-2 gap-2 text-sm font-bold sm:grid-cols-4 lg:grid-cols-1">
             {presets.map(([label, name, category, purpose, Icon]) =>
               <button key={label} type="button" className="flex items-center justify-center gap-1 rounded-xl bg-blue-50 py-3 text-blue-800 hover:bg-blue-100"
                 onClick={() => setDraft({ ...draft, name, kind: "支出", category, purpose })}><Icon size={17}/>{label}</button>)}
             {custom.items.map(({ id, label, name, kind, category, purpose }) =>
               <button key={id} type="button" className="break-all rounded-xl bg-indigo-50 p-3 text-indigo-800"
                 onClick={() => setDraft({ ...draft, name, kind, category, purpose })}>{label}</button>)}
-          </div>
+        </fieldset>
+      </section>
+      <form ref={form} className={panel + " scroll-mt-24"} onSubmit={e => { e.preventDefault(); void save(); }}>
+        <h2 className="mb-4 text-xl font-bold">{editing ? "明細を編集" : "収支を記録"}</h2>
+        <fieldset disabled={busy || importing} className="grid min-w-0 grid-cols-2 gap-4 text-sm font-bold lg:gap-3">
           <label>{year}年{m}月の日付<input required type="number" inputMode="numeric" placeholder="日" min={1} max={days} className={field} {...bind("day")}/></label>
           <label>区分<select className={field} {...bind("kind")}><option>支出</option><option>収入</option></select></label>
           <label className="col-span-2">名称<input required maxLength={150} className={field} {...bind("name")}/></label>
@@ -156,7 +159,7 @@ export default function Ledger({ owner, today }: { owner: string; today: string 
         </fieldset>
         <p role="status" className="mt-2 text-sm">{message}</p>
       </form>
-      <section className={panel + " min-w-0"}>
+      <section className={panel}>
         <h2 className="text-xl font-bold">{m}月の明細 {rows && <small className="text-slate-500">{rows.length}件</small>}</h2>
         {!rows && !failed && <p className="py-6">読み込み中…</p>}
         {rows?.length === 0 && <p className="py-8 text-center text-slate-500">この月の明細はまだありません。</p>}
