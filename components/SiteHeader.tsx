@@ -125,6 +125,7 @@ export default function SiteHeader({ siteName = "TYPESTYLE EVENT" }: { siteName?
                 <Link href="/lines" onClick={() => setMenuOpen(false)} className="block rounded-xl px-4 py-3 text-sm font-bold text-neutral-800 hover:bg-neutral-100">こえらぼ</Link>
                 {isVoiceSite && isAdmin && <Link href="/admin/lines" onClick={() => setMenuOpen(false)} className="block rounded-xl bg-blue-50 px-4 py-3 text-sm font-bold text-blue-700 hover:bg-blue-100">セリフを投稿する</Link>}
                 <Link href={mypagePath} onClick={() => setMenuOpen(false)} className="block rounded-xl px-4 py-3 text-sm font-bold text-neutral-800 hover:bg-neutral-100">マイページ</Link>
+                {!isVoiceSite && <Link href="/kakeibo" onClick={() => setMenuOpen(false)} className="block rounded-xl px-4 py-3 text-sm font-bold text-neutral-800 hover:bg-neutral-100">家計簿</Link>}
                 <button type="button" onClick={handleLogout} disabled={loggingOut} className="block w-full rounded-xl px-4 py-3 text-left text-sm font-bold text-red-600 hover:bg-red-50 disabled:text-neutral-400">
                   {loggingOut ? "ログアウト中…" : "ログアウト"}
                 </button>
