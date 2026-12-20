@@ -3,6 +3,9 @@
 import { useEffect, useRef, useState } from "react";
 import { Bus, CarFront, ChevronLeft, ChevronRight, Fuel, Pencil, Store, Trash2 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
+import Link from "next/link";
+import Import from "./Import";
+import { usePresets } from "./Presets";
 
 const presets = [
   ["コンビニ", "コンビニご飯", "食費", "浪費", Store],
@@ -18,6 +21,8 @@ const field = "mt-1.5 block w-full min-w-0 rounded-xl border border-slate-300 bg
 
 export default function Ledger({ owner, today }: { owner: string; today: string }) {
   const db = createClient();
+  const custom = usePresets(owner);
+  const [importing, setImporting] = useState(false);
   const [month, setMonth] = useState(today.slice(0, 7));
   const [draft, setDraft] = useState({ ...blank, day: String(Number(today.slice(-2))) });
   const [editing, setEditing] = useState("");
@@ -56,6 +61,7 @@ export default function Ledger({ owner, today }: { owner: string; today: string 
   }
   function move(delta: number) {
     const date = new Date(year, m - 1 + delta, 1);
+    if (date.getFullYear() < 1000 || date.getFullYear() > 9999) return;
     setMonth(date.getFullYear() + "-" + String(date.getMonth() + 1).padStart(2, "0"));
     setDraft({ ...draft, day: "" });
     setMessage("");
@@ -103,7 +109,7 @@ export default function Ledger({ owner, today }: { owner: string; today: string 
   return <main className="mx-auto w-full max-w-6xl space-y-5 px-4 py-7 text-slate-900">
     <div className="flex flex-wrap items-center justify-between gap-3">
       <h1 className="text-3xl font-black">家計簿</h1>
-      <fieldset disabled={busy || !!editing} className="flex items-center gap-3 rounded-full bg-white px-2 font-bold shadow-sm">
+      <fieldset disabled={busy || !!editing || importing} className="flex items-center gap-3 rounded-full bg-white px-2 font-bold shadow-sm">
         <button aria-label="前月" className="p-2" onClick={() => move(-1)}><ChevronLeft /></button>
         {year}年{m}月
         <button aria-label="翌月" className="p-2" onClick={() => move(1)}><ChevronRight /></button>
@@ -118,15 +124,23 @@ export default function Ledger({ owner, today }: { owner: string; today: string 
       {!!totals.size && <div className="mt-5 flex flex-wrap gap-x-6 gap-y-2 border-t border-white/20 pt-4 text-sm">
         {Array.from(totals, ([label, value]) => <span className="break-all" key={label}>{label}　{yen(value)}</span>)}</div>}
     </section>
+    <Import owner={owner} disabled={busy || !!editing} setImporting={setImporting} done={value => {
+      setMonth(value); setDraft({ ...draft, day: "" }); setMessage(""); reload();
+    }} />
     {failed && <p role="alert" className="rounded-xl bg-red-50 p-4 text-red-800">明細を読み込めませんでした。 <button onClick={reload} className="underline">再読み込み</button></p>}
     <div className="grid items-start gap-5 lg:grid-cols-[2fr_3fr]">
       <form ref={form} className={panel + " scroll-mt-24"} onSubmit={e => { e.preventDefault(); void save(); }}>
         <h2 className="mb-4 text-xl font-bold">{editing ? "明細を編集" : "収支を記録"}</h2>
-        <fieldset disabled={busy} className="grid min-w-0 grid-cols-2 gap-4 text-sm font-bold">
+        <Link href="/kakeibo/presets" className="mb-3 inline-block text-sm font-bold text-blue-700 underline">プリセット管理</Link>
+        {custom.error && <p className="mb-3 text-sm text-red-700">追加プリセットを読み込めませんでした。<button type="button" onClick={custom.reload}>再読み込み</button></p>}
+        <fieldset disabled={busy || importing} className="grid min-w-0 grid-cols-2 gap-4 text-sm font-bold">
           <div className="col-span-2 grid grid-cols-2 gap-2">
             {presets.map(([label, name, category, purpose, Icon]) =>
               <button key={label} type="button" className="flex items-center justify-center gap-1 rounded-xl bg-blue-50 py-3 text-blue-800 hover:bg-blue-100"
                 onClick={() => setDraft({ ...draft, name, kind: "支出", category, purpose })}><Icon size={17}/>{label}</button>)}
+            {custom.items.map(({ id, label, name, kind, category, purpose }) =>
+              <button key={id} type="button" className="break-all rounded-xl bg-indigo-50 p-3 text-indigo-800"
+                onClick={() => setDraft({ ...draft, name, kind, category, purpose })}>{label}</button>)}
           </div>
           <label>{year}年{m}月の日付<input required type="number" inputMode="numeric" placeholder="日" min={1} max={days} className={field} {...bind("day")}/></label>
           <label>区分<select className={field} {...bind("kind")}><option>支出</option><option>収入</option></select></label>
@@ -153,7 +167,7 @@ export default function Ledger({ owner, today }: { owner: string; today: string 
           </div>
           <div className="flex items-center justify-between gap-2 text-sm text-slate-600">
             <span className="break-all">{[row.kind, row.category, row.purpose].filter(Boolean).join(" ・ ")}</span>
-            <fieldset disabled={busy || !!editing} className="flex shrink-0 disabled:opacity-40">
+            <fieldset disabled={busy || !!editing || importing} className="flex shrink-0 disabled:opacity-40">
               <button aria-label={row.name+"を編集"} className="p-3 text-blue-700" onClick={() => {
                 setDraft({ ...row, day: String(Number(row.entry_date.slice(-2))), amount: String(row.amount) });
                 setEditing(row.id); setMessage(""); form.current?.scrollIntoView();

@@ -97,6 +97,7 @@ export default function AdminHeader() {
               <Link href="/admin/lines" onClick={() => setMenuOpen(false)} aria-current={pathname.startsWith("/admin/lines") ? "page" : undefined} className={`block rounded-xl px-4 py-3 text-sm font-bold transition ${pathname.startsWith("/admin/lines") ? "bg-blue-50 text-blue-700" : "text-neutral-800 hover:bg-neutral-100"}`}>セリフ管理・投稿</Link>
 
               <div className="my-2 border-t border-neutral-200" />
+              <Link href="/kakeibo/presets" onClick={() => setMenuOpen(false)} className="block rounded-xl px-4 py-3 text-sm font-bold text-neutral-800 hover:bg-neutral-100">家計簿のプリセット管理</Link>
               <Link href="/mypage" onClick={() => setMenuOpen(false)} className="block rounded-xl px-4 py-3 text-sm font-bold text-neutral-800 hover:bg-neutral-100">マイページ</Link>
               <Link href="/" onClick={() => setMenuOpen(false)} className="block rounded-xl px-4 py-3 text-sm font-bold text-neutral-800 hover:bg-neutral-100">TOP</Link>
 
