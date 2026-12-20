@@ -133,6 +133,8 @@ export default function Ledger({ owner, today, initialFilter }: { owner: string;
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div className="flex flex-wrap items-center gap-3">
         <h1 className="text-3xl font-black">家計簿</h1>
+        <Link className="rounded-xl bg-slate-900 px-4 py-3 text-sm font-bold text-white"
+          href={"/kakeibo/dashboard?month=" + month + (filter === "経費" ? "&scope=business" : filter === "家計" ? "&scope=home" : "")}>ダッシュボード</Link>
         <Link className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm font-bold text-blue-800" href="/kakeibo/recent">直近の一括編集</Link>
         <Link className="rounded-xl bg-blue-600 px-4 py-3 text-sm font-bold text-white" href={"/kakeibo/fixed?month=" + month}>固定費一覧</Link>
       </div>
