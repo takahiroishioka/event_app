@@ -4,9 +4,14 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { paymentDate, parseAmount } from "./amount";
+import { moveVisible, parseTags } from "./ordering";
 import { sameEntry, useDuplicateDialog } from "../DuplicateDialog";
 
-type Cost = { scope: string; id: string; name: string; category: string; purpose: string; payment_day: number };
+type Cost = { scope: string; id: string; name: string; category: string; purpose: string; payment_day: number; tags?: string[]; sort_order?: number | null };
+
+const chip = (on: boolean) => "rounded-full border px-3 py-1 text-sm break-all " +
+  (on ? "border-blue-700 bg-blue-700 text-white" : "border-slate-200 bg-white text-slate-700");
+const toggle = (list: string[], tag: string) => list.includes(tag) ? list.filter(t => t !== tag) : [...list, tag];
 type Amounts = Record<string, number>;
 const yen = (value: number) => value.toLocaleString("ja-JP") + "円";
 const field = "mt-1 block w-full rounded-lg border border-slate-300 bg-white p-2.5 font-normal";
@@ -61,7 +66,31 @@ export default function FixedCosts({ owner, month }: { owner: string; month: str
   const [revision, refresh] = useState(0);
   const locked = pending.size > 0 || writing;
   const months = Array.from({ length: 12 }, (_, i) => year + "-" + String(i+1).padStart(2,"0"));
-  const totals = months.map(m => items.reduce((sum, item) => sum + (values[item.id + m] ?? 0), 0));
+  const [tagText, setTagText] = useState("");
+  const [category, setCategory] = useState("");
+  const [filters, setFilters] = useState<string[]>([]);
+  const [drag, setDrag] = useState<{from: number; to: number} | null>(null);
+  const tags = [...new Set(items.flatMap(item => item.tags ?? []))];
+  const draft = parseTags(tagText);
+  const visible = items.filter(item => (!category || category === item.category) &&
+    filters.every(tag => item.tags?.includes(tag)));
+  const totals = months.map(m => visible.reduce((sum, item) => sum + (values[item.id + m] ?? 0), 0));
+
+  async function move(from: number, to: number) {
+    const ordered = moveVisible(items, visible, from, to);
+    if (locked || ordered === items) return;
+    setWriting(true);
+    try {
+      const { error } = await db.rpc("reorder_household_fixed_costs", { ids: ordered.map(item => item.id) });
+      if (error) throw error;
+      setItems(ordered);
+      tell("並び順を保存しました。");
+    } catch {
+      tell("並び順を保存できませんでした。固定費のタグ・並び順用SQLと通信状況をご確認ください。");
+    } finally {
+      setWriting(false);
+    }
+  }
 
   useEffect(() => {
     let active = true;
@@ -83,6 +112,7 @@ export default function FixedCosts({ owner, month }: { owner: string; month: str
         for (const row of data) amounts[row.fixed_id + row.fixed_month.slice(0,7)] = row.amount;
         if (data.length < 500) break;
       }
+      costs.sort((a,b) => (a.sort_order ?? Infinity) - (b.sort_order ?? Infinity));
       if (active) { setItems(costs); setValues(amounts); setState("ready"); }
     }
     void load().catch(() => { if (active) setState("error"); });
@@ -135,7 +165,8 @@ export default function FixedCosts({ owner, month }: { owner: string; month: str
     const data = new FormData(form);
     const text = (key: string) => String(data.get(key) ?? "").trim();
     const record = { user_id: owner, scope: text("scope"), name: text("name"), category: text("category"),
-      purpose: text("purpose"), payment_day: Number(text("day")) };
+        ...(draft.length || editing?.tags ? { tags: draft } : {}),
+        purpose: text("purpose"), payment_day: Number(text("day")) };
     setWriting(true);
     const table = db.from("household_fixed_costs");
     const query = editing ? table.update(record).eq("id",editing.id).eq("user_id",owner) : table.insert(record);
@@ -143,6 +174,7 @@ export default function FixedCosts({ owner, month }: { owner: string; month: str
     setWriting(false);
     if (error) { tell(error.code === "23505" ? "同じ勘定区分と名称の項目があります。" : "項目を保存できませんでした。"); return; }
     setItems(old => editing ? old.map(item => item.id === editing.id ? result : item) : [...old,result]);
+    setTagText("");
     form.reset(); edit(null); tell(record.name + "を保存しました。");
   }
 
@@ -169,12 +201,34 @@ export default function FixedCosts({ owner, month }: { owner: string; month: str
             {Array.from({ length: 31 }, (_,i) => <option key={i} value={i+1}>{i === 30 ? "月末" : (i+1)+"日"}</option>)}
           </select></label>
           <button className={action}>{editing ? "更新する" : "＋ 項目を追加"}</button>
-          {editing && <button type="button" onClick={() => edit(null)}>編集をやめる</button>}
+          <div className="col-span-full flex flex-wrap items-center gap-2">
+            <label className="flex flex-wrap items-center gap-2">タグ
+              <input className={field + " max-w-80"} value={tagText} placeholder="例：サブスク、月次"
+                onChange={e => setTagText(e.target.value)}
+                onKeyDown={e => { if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); setTagText(draft.join("、") + "、"); } }}/>
+            </label>
+            {[...new Set(["月次","隔月","年次",...tags,...draft])].map(tag =>
+              <button type="button" key={tag} className={chip(draft.includes(tag))} aria-pressed={draft.includes(tag)}
+                onClick={() => setTagText(toggle(draft,tag).join("、"))}>{tag}</button>)}
+            <span className="text-xs font-normal text-slate-600">複数のタグは「、」で区切ります</span>
+          </div>
+          {editing && <button type="button" onClick={() => { edit(null); setTagText(""); }}>編集をやめる</button>}
         </fieldset>
       </form>
       <section className="min-w-0 rounded-2xl bg-white p-4 shadow-sm">
+        <fieldset disabled={locked || !!drag} className="mb-3 flex flex-wrap items-center gap-2 text-sm">
+          <select aria-label="種別（勘定区分）" value={category} onChange={e => setCategory(e.target.value)} className="rounded-lg border border-slate-300 p-2">
+            <option value="">すべての種別</option>
+            {[...new Set([...items.map(item => item.category), category])].filter(Boolean).map(c => <option key={c}>{c}</option>)}
+          </select>
+          {[...new Set([...tags,...filters])].map(tag => <button key={tag} className={chip(filters.includes(tag))}
+            aria-pressed={filters.includes(tag)} onClick={() => setFilters(toggle(filters,tag))}>{tag}</button>)}
+          {(category || filters.length > 0) && <button className="text-blue-700 underline" onClick={() => { setFilters([]); setCategory(""); }}>絞り込み解除</button>}
+          <span>{visible.length} / {items.length}件{filters.length > 1 && "（選択したタグすべてに一致）"}</span>
+          <span className="ml-auto text-xs text-slate-600">⠿ をドラッグして並べ替え（上下キーでも移動）</span>
+        </fieldset>
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-xl font-bold">年間合計　{yen(totals.reduce((a,b) => a+b,0))}</h2>
+          <h2 className="text-xl font-bold">{category || filters.length ? "絞り込み後の" : ""}年間合計　{yen(totals.reduce((a,b) => a+b,0))}</h2>
           <p role="status" className="text-sm text-blue-800">{pending.size ? "未保存の金額があります" : message}</p>
         </div>
         <p className="my-3 text-sm text-slate-600">金額は円単位です。Enterまたはセル移動で明細に自動保存します。空欄・0円は支出なし。月名から明細を開けます。</p>
@@ -186,9 +240,40 @@ export default function FixedCosts({ owner, month }: { owner: string; month: str
                 <Link className="block p-3 underline underline-offset-4" onClick={e => { if (locked) e.preventDefault(); }} href={"/kakeibo?month="+m}>{i+1}月</Link>
               </th>)}
             </tr></thead>
-            <tbody>{items.map(cost => <tr key={cost.id} className="hover:bg-blue-50/50">
+            <tbody>{visible.map((cost,index) => <tr key={cost.id} data-cost-row={index}
+              className={drag?.to === index ? "outline-2 -outline-offset-2 outline-blue-500 bg-blue-100" : "hover:bg-blue-50/50"}>
               <th className="sticky left-0 z-10 max-w-56 border-b border-r border-slate-200 bg-white p-3 text-left">
-                <button disabled={locked} className="break-all text-blue-800 underline" onClick={() => { edit(cost); window.scrollTo(0,0); }}>{cost.name}</button>
+                <button disabled={locked} aria-label={cost.name+"を並べ替え"} className="float-left mr-2 cursor-grab touch-none select-none rounded bg-slate-100 px-2 py-1 text-xl text-slate-600 active:cursor-grabbing"
+                  onKeyDown={e => {
+                    if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+                      e.preventDefault(); void move(index,index + (e.key === "ArrowUp" ? -1 : 1));
+                    }
+                  }}
+                  onPointerDown={e => {
+                    if (!e.isPrimary || e.button !== 0) return;
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                    setDrag({from:index,to:index});
+                  }}
+                  onPointerMove={e => {
+                    if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
+                    const panel = e.currentTarget.closest(".overflow-auto");
+                    if (panel) {
+                      const rect = panel.getBoundingClientRect();
+                      if (e.clientY < rect.top + 60) panel.scrollTop -= 15;
+                      if (e.clientY > rect.bottom - 60) panel.scrollTop += 15;
+                    }
+                    const row = document.elementFromPoint(e.clientX,e.clientY)?.closest<HTMLElement>("[data-cost-row]");
+                    if (row) setDrag({from:index,to:Number(row.dataset.costRow)});
+                  }}
+                  onLostPointerCapture={() => setDrag(null)}
+                  onPointerUp={e => {
+                    if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
+                    const row = document.elementFromPoint(e.clientX,e.clientY)?.closest<HTMLElement>("[data-cost-row]");
+                    setDrag(null);
+                    if (row) void move(index,Number(row.dataset.costRow));
+                  }}>⠿</button>
+                <button disabled={locked} className="break-all text-blue-800 underline" onClick={() => { edit(cost); setTagText((cost.tags ?? []).join("、")); window.scrollTo(0,0); }}>{cost.name}</button>
+                {!!cost.tags?.length && <div className="break-all text-xs text-blue-700">{cost.tags.map(t => "#"+t).join(" ")}</div>}
                 <div className="break-all text-xs font-normal text-slate-500">{cost.scope}・{cost.category}・{cost.purpose} ／ {cost.payment_day === 31 ? "月末" : cost.payment_day+"日"}</div>
               </th>
               {months.map(m => <Cell key={m} month={m} cost={cost} value={values[cost.id+m]}
@@ -204,6 +289,7 @@ export default function FixedCosts({ owner, month }: { owner: string; month: str
             </tr></tfoot>
           </table>
         </div>
+        {!!items.length && !visible.length && <p className="py-6 text-center">条件に一致する固定費がありません。</p>}
         {!items.length && <p className="py-6 text-center">上のフォームで項目を追加すると、月ごとに金額を入力できます。</p>}
       </section>
     </>}
