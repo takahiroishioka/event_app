@@ -64,8 +64,8 @@ export default function Import({ owner, disabled, done, setImporting }: { owner:
       done(dates[dates.length - 1].slice(0,7));
     }
   }
-  return <details className="rounded-2xl border border-slate-200 bg-white p-4 text-slate-900 shadow-sm">
-    <summary onClick={e => { if (busy || preview) e.preventDefault(); }} className="cursor-pointer font-bold text-blue-700">CSVから過去の明細を取り込む</summary>
+  return <details className="min-w-0 max-w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 shadow-sm open:order-last open:w-full">
+    <summary onClick={e => { if (busy || preview) e.preventDefault(); }} className="cursor-pointer font-bold text-blue-700">CSV取込</summary>
     {modal}
     <p className="my-3 text-sm">Excelの見出しを含むCSV（UTF-8・Shift_JIS）を選択してください。複数年をまとめて取り込めます。</p>
     <a className="text-sm text-blue-700 underline" download="家計簿.csv" href={"data:text/csv;charset=utf-8," + encodeURIComponent("\uFEFF年月日,年,月,日,名称,区分,小計_税込,勘定区分,用途区分,備考,家計/経費\r\n")}>ひな形をダウンロード</a>

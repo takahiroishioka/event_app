@@ -5,6 +5,7 @@ import { Bus, CarFront, ChevronLeft, ChevronRight, Fuel, Pencil, Store, Trash2 }
 import { createClient } from "@/lib/supabase/client";
 import Link from "next/link";
 import Import from "./Import";
+import Filters, { matchesFilter, type Filter } from "./Filters";
 import { usePresets } from "./Presets";
 import { sameEntry, useDuplicateDialog } from "./DuplicateDialog";
 
@@ -27,6 +28,7 @@ export default function Ledger({ owner, today, initialFilter }: { owner: string;
   const db = createClient();
   const custom = usePresets(owner);
   const [filter, setFilter] = useState(initialFilter);
+  const [active, choose] = useState<Filter|null>(null);
   const { modal, confirmDuplicates } = useDuplicateDialog();
   const [importing, setImporting] = useState(false);
   const [month, setMonth] = useState(today.slice(0, 7));
@@ -120,7 +122,7 @@ export default function Ledger({ owner, today, initialFilter }: { owner: string;
   }
   let income = 0, expense = 0;
   const totals = new Map<string, number>();
-  const visible = rows?.filter(row => filter === "すべて" || (row.scope ?? "家計") === filter);
+  const visible = rows?.filter(row => (filter === "すべて" || (row.scope ?? "家計") === filter) && matchesFilter(row,active));
   for (const row of visible ?? []) {
     if (row.kind === "収入") income += row.amount;
     else {
@@ -160,9 +162,12 @@ export default function Ledger({ owner, today, initialFilter }: { owner: string;
       {!!totals.size && <div className="mt-5 flex flex-wrap gap-x-6 gap-y-2 border-t border-white/20 pt-4 text-sm">
         {Array.from(totals, ([label, value]) => <span className="break-all" key={label}>{label}　{yen(value)}</span>)}</div>}
     </section>
+    <div className="flex flex-wrap items-center gap-2">
     <Import owner={owner} disabled={busy || !!editing} setImporting={setImporting} done={value => {
       setMonth(value); setDraft({ ...draft, day: "" }); setMessage(""); reload();
     }} />
+    {rows && <Filters owner={owner} rows={rows} active={active} choose={choose}/>}
+    </div>
     {failed && <p role="alert" className="rounded-xl bg-red-50 p-4 text-red-800">明細を読み込めませんでした。 <button onClick={reload} className="underline">再読み込み</button></p>}
     <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[clamp(11rem,16vw,16rem)_clamp(19rem,25vw,25rem)_minmax(0,1fr)]">
       <section className={panel}>
@@ -210,7 +215,7 @@ export default function Ledger({ owner, today, initialFilter }: { owner: string;
         <p role="status" className="mt-2 text-sm">{message}</p>
       </form>
       <section className={panel}>
-        <h2 className="text-xl font-bold">{m}月の明細 {visible && <small className="text-slate-500">{filter}・{visible.length}件</small>}</h2>
+        <h2 className="text-xl font-bold">{m}月の明細 {visible && <small className="text-slate-500">{filter}・{active && active.label+"・"}{visible.length}件</small>}</h2>
         {!rows && !failed && <p className="py-6">読み込み中…</p>}
         {visible?.length === 0 && <p className="py-8 text-center text-slate-500">該当する明細はありません。</p>}
         {visible?.map(row => <article key={row.id} className="mt-4 border-t border-slate-200 pt-4">
