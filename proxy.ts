@@ -5,6 +5,8 @@ import { NextResponse, type NextRequest } from "next/server";
 export async function proxy(request: NextRequest) {
   // tibasibu: independent public module; do not read the event app session.
   if (isTibasibuPath(request.nextUrl.pathname)) return NextResponse.next();
+  // Calendar handlers enforce membership or the scheduler secret and return JSON errors.
+  if (request.nextUrl.pathname.startsWith("/api/taskspace/google")) return NextResponse.next();
 
   let response = NextResponse.next({
     request,
