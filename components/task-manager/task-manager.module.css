@@ -34,3 +34,5 @@
 @media(max-width:760px){.workspacePicker>a.mobileNav{display:inline-flex;margin-left:0}}
 
 .googleAllDay{display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding:12px 16px;border-bottom:1px solid #dce4da;font-size:11px}.googleAllDay>strong{font-size:10px;color:#71816b}.googleAllDay>button{border:1px solid #cbd9e7;background:#eef4fb;padding:7px 10px;border-radius:5px;text-align:left}.googleAllDay small{margin-left:8px;color:#7d8e9c}
+
+.tabs{overflow-x:auto;min-width:0}.tabs>button{flex-shrink:0}.refresh{flex-shrink:0}
