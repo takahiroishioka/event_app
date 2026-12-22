@@ -16,7 +16,7 @@
 ## 移植元
 
 - リポジトリ：https://github.com/takahiroishioka/event_app
-- 再現用コミット：`dd3aaf489b9290fdf436c0250940c34280739f18`
+- カンバン追加時の基準コミット：`dd3aaf489b9290fdf436c0250940c34280739f18`。削除機能の拡張も含める場合は`main`の最新版を参照する。
 - タスク画面：`/task-manager`
 - カンバン：タスク画面の「カンバン」タブ
 - カンバン追加コミット：`dd3aaf4`
@@ -112,6 +112,7 @@ CSS Modulesと、ログイン・共有管理画面用のTailwindが必要。移�
 20261215130000_taskspace_accounts_and_untimed_tasks.sql
 20261216100000_taskspace_members_without_key.sql
 20261222100000_taskspace_kanban.sql
+20261222110000_taskspace_delete_tasks.sql
 ```
 
 主な新規テーブル：
@@ -206,6 +207,7 @@ tests/taskspace-sharing.test.mjs
 tests/taskspace-key-free-membership.test.mjs
 tests/taskspace-kanban.test.mjs
 tests/taskspace-kanban-sql.test.mjs
+tests/taskspace-delete.test.mjs
 tests/google-calendar.test.mjs            # Google接続を追加する工程でタスク専用へ修正
 tests/google-calendar-sync.test.mjs       # 同上。現状は商談用のケースを含む
 ```
@@ -226,4 +228,4 @@ SQLテストは`PGLITE_MODULE`で`@electric-sql/pglite`のモジュールパス�
 
 ## 別チャットへの依頼文
 
-> `docs/taskspace-event-migration.md`を読んで、この移植先イベントアプリにタスク管理とカンバンを組み込んでください。移植元は`takahiroishioka/event_app`の`dd3aaf489b9290fdf436c0250940c34280739f18`です。商談管理・原料仕入先マスタは不要です。移植元は本業用として残し、データや機能を削除しないでください。最初に移植先の認証・イベント権限・Supabase構成を確認し、タスク・カンバンから実装してください。Googleカレンダー連携は後工程で、商談依存を取り除いてから追加します。別Supabase間の業務データの同期はせず、本業用とイベント用の予定をGoogleカレンダーで重ねて見る方針です。
+> `docs/taskspace-event-migration.md`を読んで、この移植先イベントアプリにタスク管理とカンバンを組み込んでください。移植元は`takahiroishioka/event_app`の`main`最新版です（カンバンの基準コミットは`dd3aaf489b9290fdf436c0250940c34280739f18`）。商談管理・原料仕入先マスタは不要です。移植元は本業用として残し、データや機能を削除しないでください。最初に移植先の認証・イベント権限・Supabase構成を確認し、タスク・カンバンから実装してください。Googleカレンダー連携は後工程で、商談依存を取り除いてから追加します。別Supabase間の業務データの同期はせず、本業用とイベント用の予定をGoogleカレンダーで重ねて見る方針です。
