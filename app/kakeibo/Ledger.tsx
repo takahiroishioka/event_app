@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Bus, CarFront, ChevronLeft, ChevronRight, Fuel, Pencil, Store, Trash2 } from "lucide-react";
+import { ChartColumn, ChevronDown, Bus, CarFront, ChevronLeft, ChevronRight, Fuel, Pencil, Store, Trash2 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import Link from "next/link";
 import Import from "./Import";
@@ -120,6 +120,7 @@ export default function Ledger({ owner, today, initialFilter }: { owner: string;
     } catch { setMessage("変更を確認できませんでした。明細を再読み込みしてください。"); }
     finally { setBusy(false); }
   }
+  const [analyzing, setAnalyzing] = useState(false);
   let income = 0, expense = 0;
   const totals = new Map<string, number>();
   const visible = rows?.filter(row => (filter === "すべて" || (row.scope ?? "家計") === filter) && matchesFilter(row,active));
@@ -129,6 +130,14 @@ export default function Ledger({ owner, today, initialFilter }: { owner: string;
       expense += row.amount;
       totals.set(row.purpose, (totals.get(row.purpose) ?? 0) + row.amount);
     }
+  }
+  const convenience = (visible ?? []).filter(row => row.kind === "支出" && row.name === "コンビニご飯");
+  const convenienceTotal = convenience.reduce((sum, row) => sum + row.amount, 0);
+  const spending = analyzing ? (visible ?? []).filter(row => row.kind !== "収入").sort((a,b) => b.amount-a.amount) : [];
+  const categories = new Map<string, number>();
+  for (const row of spending) {
+    const category = row.category || "未分類";
+    categories.set(category, (categories.get(category) ?? 0) + row.amount);
   }
   return <main className="w-full space-y-5 px-4 py-7 text-slate-900 lg:px-6">
     {modal}
@@ -159,8 +168,68 @@ export default function Ledger({ owner, today, initialFilter }: { owner: string;
           <div key={label} className={i === 0 ? "col-span-2 sm:col-span-1" : ""}><div className="text-sm text-blue-100">{label}</div>
             <strong className="text-xl tabular-nums sm:text-3xl">{rows ? yen(value) : "—"}</strong></div>)}
       </div>
-      {!!totals.size && <div className="mt-5 flex flex-wrap gap-x-6 gap-y-2 border-t border-white/20 pt-4 text-sm">
-        {Array.from(totals, ([label, value]) => <span className="break-all" key={label}>{label}　{yen(value)}</span>)}</div>}
+      <div className="mt-5 flex flex-wrap items-center gap-x-6 gap-y-2 border-t border-white/20 pt-3 text-sm">
+        {Array.from(totals, ([label, value]) => <span className="break-all" key={label}>{label}　{yen(value)}</span>)}
+        {visible && <span className="inline-flex items-center gap-2 font-bold text-amber-200"><Store size={16} aria-hidden/>コンビニご飯　{yen(convenienceTotal)}</span>}
+        <button type="button" aria-expanded={analyzing} aria-controls="monthly-analysis"
+          onClick={() => setAnalyzing(open => !open)}
+          className="ml-auto inline-flex min-h-11 items-center gap-2 rounded-full border border-white/40 bg-white/10 px-4 font-bold hover:bg-white/20">
+          <ChartColumn size={17} aria-hidden/>{analyzing ? "分析を閉じる" : "詳しく分析"}
+          <ChevronDown size={16} aria-hidden className={analyzing ? "rotate-180" : ""}/>
+        </button>
+      </div>
+      <div id="monthly-analysis" hidden={!analyzing}>
+        {analyzing && <div className="mt-4 rounded-2xl bg-white p-4 text-slate-900 tabular-nums sm:p-6">
+          <h2 className="font-bold">{year}年{m}月の支出分析 ・ {filter}</h2>
+          {!visible ? <p>明細の読み込み待ちです。</p> : !spending.length ? <p className="mt-3">対象の支出はありません。</p> :
+            <>
+              <p className="mt-1 text-sm text-slate-600">表示中の支出 {spending.length}件 ・ 1件平均 {yen(Math.round(expense / spending.length))}</p>
+              <section className="mt-4 rounded-xl border border-blue-200 bg-blue-50 p-4">
+                <h3 className="flex items-center gap-2 font-bold text-blue-900"><Store size={18} aria-hidden/>コンビニご飯</h3>
+                <div className="mt-2 flex flex-wrap items-baseline gap-x-5 gap-y-1">
+                  <strong className="text-2xl text-blue-950">{yen(convenienceTotal)}</strong>
+                  <span className="text-sm">支出の{(expense ? convenienceTotal / expense * 100 : 0).toFixed(1)}%</span>
+                  <span className="text-sm">{convenience.length}件{convenience.length > 0 && " ・ 1件平均 " + yen(Math.round(convenienceTotal / convenience.length))}</span>
+                </div>
+                <p className="mt-2 text-xs text-slate-600">明細名が「コンビニご飯」の支出のみ集計</p>
+                {convenience.length > 0 && <details className="mt-3 text-sm">
+                  <summary className="cursor-pointer font-bold text-blue-800">対象の明細を見る</summary>
+                  <ul className="mt-2 max-h-60 divide-y divide-blue-100 overflow-auto">
+                    {convenience.map(row => <li key={row.id} className="flex gap-3 py-2">
+                      <span className="shrink-0">{Number(row.entry_date.slice(-2))}日</span>
+                      <span className="break-all">{row.name}</span>
+                      <strong className="ml-auto shrink-0">{yen(row.amount)}</strong>
+                    </li>)}
+                  </ul>
+                </details>}
+              </section>
+              <div className="mt-5 grid gap-6 text-sm md:grid-cols-2">
+                <section>
+                  <h3 className="mb-3 font-bold">勘定区分別の内訳</h3>
+                  <div className="max-h-72 space-y-3 overflow-auto">
+                    {Array.from(categories).sort((a,b) => b[1]-a[1]).map(([name,value]) => {
+                      const share = expense ? value / expense * 100 : 0;
+                      return <div key={name}>
+                        <div className="flex justify-between gap-2"><span className="break-all">{name}</span>
+                          <strong className="shrink-0">{yen(value)} <span className="inline-block w-16 text-right text-blue-700">{share.toFixed(1)}%</span></strong></div>
+                        <div className="mt-1 h-2 rounded-full bg-slate-100"><div className="h-full rounded-full bg-blue-600" style={{width:share+"%"}}/></div>
+                      </div>;
+                    })}
+                  </div>
+                </section>
+                <section>
+                  <h3 className="mb-1 font-bold">高額な支出 上位5件</h3>
+                  <ol className="divide-y divide-slate-100">
+                    {spending.slice(0,5).map(row => <li key={row.id} className="flex items-baseline gap-3 py-2">
+                      <span className="shrink-0 text-slate-500">{Number(row.entry_date.slice(-2))}日</span>
+                      <span className="break-all">{row.name}</span><strong className="ml-auto shrink-0">{yen(row.amount)}</strong>
+                    </li>)}
+                  </ol>
+                </section>
+              </div>
+            </>}
+        </div>}
+      </div>
     </section>
     <div className="flex flex-wrap items-center gap-2">
     <Import owner={owner} disabled={busy || !!editing} setImporting={setImporting} done={value => {
