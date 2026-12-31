@@ -1,3 +1,5 @@
+import FixedTrends from "./FixedTrends";
+import { fixedTrends } from "./groupFixedCosts";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { ChevronLeft, ChevronRight, ArrowUpRight } from "lucide-react";
@@ -45,7 +47,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
   const items: Item[] = [];
   for (let offset=0; ; offset+=500) {
     const {data,error} = await db.from("household_entries")
-      .select("entry_date,amount,kind,category,purpose,fixed_id,scope").eq("user_id",user.id)
+      .select("name,entry_date,amount,kind,category,purpose,fixed_id,scope").eq("user_id",user.id)
       .gte("entry_date",year+"-01-01").lte("entry_date",year+"-12-31")
       .order("entry_date").order("id").range(offset,offset+499);
     if (error) return <><SiteHeader/><main className={card}><p role="alert">年間の明細を取得できませんでした。</p>
@@ -110,6 +112,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
         </Link>)}
       </div>
     </section>
+    <FixedTrends year={year} trends={fixedTrends(items,scopes[scope])}/>
     <div className="grid gap-5 md:grid-cols-2">
       <Breakdown title={m+"月の勘定区分別支出"} rows={categories} total={expense}/>
       <Breakdown title={m+"月の用途別支出"} rows={purposes} total={expense}/>

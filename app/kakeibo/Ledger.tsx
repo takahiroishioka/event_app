@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import SpendingCharts from "./SpendingCharts";
 import { ChartColumn, ChevronDown, Bus, CarFront, ChevronLeft, ChevronRight, Fuel, Pencil, Store, Trash2 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import Link from "next/link";
@@ -122,12 +123,14 @@ export default function Ledger({ owner, today, initialFilter }: { owner: string;
   }
   const [analyzing, setAnalyzing] = useState(false);
   let income = 0, expense = 0;
+  const daily = Array<number>(days).fill(0);
   const totals = new Map<string, number>();
   const visible = rows?.filter(row => (filter === "すべて" || (row.scope ?? "家計") === filter) && matchesFilter(row,active));
   for (const row of visible ?? []) {
     if (row.kind === "収入") income += row.amount;
     else {
       expense += row.amount;
+      if (!row.fixed_id) daily[Number(row.entry_date.slice(-2))-1] += row.amount;
       totals.set(row.purpose, (totals.get(row.purpose) ?? 0) + row.amount);
     }
   }
@@ -168,8 +171,9 @@ export default function Ledger({ owner, today, initialFilter }: { owner: string;
           <div key={label} className={i === 0 ? "col-span-2 sm:col-span-1" : ""}><div className="text-sm text-blue-100">{label}</div>
             <strong className="text-xl tabular-nums sm:text-3xl">{rows ? yen(value) : "—"}</strong></div>)}
       </div>
-      <div className="mt-5 flex flex-wrap items-center gap-x-6 gap-y-2 border-t border-white/20 pt-3 text-sm">
-        {Array.from(totals, ([label, value]) => <span className="break-all" key={label}>{label}　{yen(value)}</span>)}
+      {visible && <SpendingCharts key={month + filter + (active?.id ?? "")} totals={totals} expense={expense} daily={daily}/> }
+      <div className="mt-4 flex flex-wrap items-center gap-x-6 gap-y-2 border-t border-white/20 pt-3 text-sm">
+        {Array.from(totals, ([label, value]) => !["消費","浪費","投資"].includes(label) && <span className="break-all" key={label}>{label}　{yen(value)}</span>)}
         {visible && <span className="inline-flex items-center gap-2 font-bold text-amber-200"><Store size={16} aria-hidden/>コンビニご飯　{yen(convenienceTotal)}</span>}
         <button type="button" aria-expanded={analyzing} aria-controls="monthly-analysis"
           onClick={() => setAnalyzing(open => !open)}

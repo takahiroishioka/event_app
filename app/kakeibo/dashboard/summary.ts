@@ -1,5 +1,5 @@
 export type Item = {
-  entry_date: string; amount: number; kind: string; category: string;
+  name?: string; entry_date: string; amount: number; kind: string; category: string;
   purpose: string; fixed_id: string | null; scope: string;
 };
 
