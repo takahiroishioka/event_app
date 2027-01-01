@@ -1,3 +1,5 @@
+import { exampleMonth, previewSeed } from "../exampleMonth";
+import ShareMode from "../ShareMode";
 import FixedTrends from "./FixedTrends";
 import { fixedTrends } from "./groupFixedCosts";
 import Link from "next/link";
@@ -32,20 +34,24 @@ function Breakdown({ title, rows, total }: { title: string; rows: [string,number
   </section>;
 }
 
-export default async function Dashboard({ searchParams }: { searchParams: Promise<{ month?: string; scope?: string }> }) {
+export default async function Dashboard({ searchParams }: { searchParams: Promise<{ month?: string; scope?: string; preview?: string }> }) {
   const db = await createClient();
   const {data:{user}} = await db.auth.getUser();
   if (!user) redirect("/login?redirect=/kakeibo/dashboard");
   const params = await searchParams;
+  const seed = previewSeed(params.preview);
+  const suffix = seed ? "&preview="+seed : "";
   const today = new Intl.DateTimeFormat("sv-SE",{timeZone:"Asia/Tokyo"}).format(new Date()).slice(0,7);
   const month = typeof params.month === "string" && /^[1-9]\d{3}-(0[1-9]|1[0-2])$/.test(params.month) ? params.month : today;
   const scope = params.scope === "business" || params.scope === "home" ? params.scope : "all";
   const [year,m] = month.split("-").map(Number);
-  const url = (target: string, filter: string = scope) => "/kakeibo/dashboard?month="+target+"&scope="+filter;
+  const url = (target: string, filter: string = scope) => "/kakeibo/dashboard?month="+target+"&scope="+filter+suffix;
   const at = (number: number) => new Date(Date.UTC(year,number-1,1)).toISOString().slice(0,7);
-  const ledger = "/kakeibo?month="+month+"&scope="+scope;
+  const ledger = "/kakeibo?month="+month+"&scope="+scope+suffix;
   const items: Item[] = [];
-  for (let offset=0; ; offset+=500) {
+  if (seed) {
+    for (let i=1;i<=12;i++) items.push(...exampleMonth(at(i),seed));
+  } else for (let offset=0; ; offset+=500) {
     const {data,error} = await db.from("household_entries")
       .select("name,entry_date,amount,kind,category,purpose,fixed_id,scope").eq("user_id",user.id)
       .gte("entry_date",year+"-01-01").lte("entry_date",year+"-12-31")
@@ -59,12 +65,13 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
   const {income,expense,count} = current;
   const max = Math.max(1,...months.flatMap(t=>[t.income,t.expense]));
   const balance = months.reduce((sum,t)=>sum+t.income-t.expense,0);
-  return <><SiteHeader/><main className="mx-auto w-full max-w-[1600px] space-y-5 px-4 py-7 text-slate-900 tabular-nums sm:px-7">
+  return <>{!seed && <SiteHeader/>}<main className="mx-auto w-full max-w-[1600px] space-y-5 px-4 py-7 text-slate-900 tabular-nums sm:px-7">
     <header className="flex flex-wrap items-center justify-between gap-4">
       <h1 className="text-2xl font-black sm:text-3xl">収支ダッシュボード</h1>
+      <ShareMode base={"/kakeibo/dashboard?month="+month+"&scope="+scope} seed={seed}/>
       <div className="flex items-center gap-4 text-sm font-bold">
-        <Link className="text-blue-800" href={"/kakeibo/fixed?month="+month}>固定費一覧</Link>
-        <Link className="flex items-center gap-1 rounded-xl bg-blue-600 px-4 py-3 text-white" href={ledger}>明細・入力 <ArrowUpRight size={16}/></Link>
+        {!seed && <Link className="text-blue-800" href={"/kakeibo/fixed?month="+month}>固定費一覧</Link>}
+        <Link className="flex items-center gap-1 rounded-xl bg-blue-600 px-4 py-3 text-white" href={ledger}>{seed ? "明細を見る" : "明細・入力"} <ArrowUpRight size={16}/></Link>
       </div>
     </header>
     <div className="flex flex-wrap items-center justify-between gap-3">
