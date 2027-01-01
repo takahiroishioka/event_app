@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import ShareMode from "./ShareMode";
+import { exampleMonth } from "./exampleMonth";
 import SpendingCharts from "./SpendingCharts";
 import { ChartColumn, ChevronDown, Bus, CarFront, ChevronLeft, ChevronRight, Fuel, Pencil, Store, Trash2 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
@@ -28,9 +30,9 @@ const yen = (n: number) => n.toLocaleString("ja-JP") + "円";
 const panel = "min-w-0 rounded-3xl border border-slate-200 bg-white/95 p-5 shadow-sm lg:p-4 xl:p-5";
 const field = "mt-1.5 block w-full min-w-0 rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-base font-normal focus:outline-blue-600";
 
-export default function Ledger({ owner, today, initialFilter }: { owner: string; today: string; initialFilter: string }) {
+export default function Ledger({ owner, today, initialFilter, seed }: { seed: string; owner: string; today: string; initialFilter: string }) {
   const db = createClient();
-  const custom = usePresets(owner);
+  const custom = usePresets(owner, !seed);
   const [filter, setFilter] = useState(initialFilter);
   const [order, setOrder] = useState("date-desc");
   const [active, choose] = useState<Filter|null>(null);
@@ -40,7 +42,10 @@ export default function Ledger({ owner, today, initialFilter }: { owner: string;
   const [month, setMonth] = useState(today.slice(0, 7));
   const [draft, setDraft] = useState({ ...blank, scope: initialFilter === "経費" ? "経費" : "家計", day: String(Number(today.slice(-2))) });
   const [editing, setEditing] = useState("");
-  const [rows, setRows] = useState<Entry[] | null>(null);
+  const [storedRows, setRows] = useState<Entry[] | null>(null);
+  const rows = seed ? exampleMonth(month, seed) : storedRows;
+  const scopeKey = filter === "経費" ? "business" : filter === "家計" ? "home" : "all";
+  const query = "?month=" + month + "&scope=" + scopeKey;
   const [revision, refresh] = useState(0);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
@@ -57,6 +62,7 @@ export default function Ledger({ owner, today, initialFilter }: { owner: string;
   const days = new Date(year, m, 0).getDate();
 
   useEffect(() => {
+    if (seed) return;
     let active = true;
     async function load() {
       const list: Entry[] = [];
@@ -73,7 +79,7 @@ export default function Ledger({ owner, today, initialFilter }: { owner: string;
     }
     void load();
     return () => { active = false; };
-  }, [db, owner, month, days, revision]);
+  }, [db, owner, month, days, revision, seed]);
 
   function reload() {
     setRows(null);
@@ -94,7 +100,7 @@ export default function Ledger({ owner, today, initialFilter }: { owner: string;
       setDraft({ ...draft, [key]: e.target.value }) };
   }
   async function save(removeId?: string) {
-    if (busy || !rows) return;
+    if (seed || busy || !rows) return;
     if (removeId && !window.confirm("この明細を削除しますか？")) return;
     const { day, amount, name, category, purpose, kind, note } = draft;
     const record = { user_id: owner, scope: draft.scope, entry_date: month + "-" + String(Number(day)).padStart(2, "0"),
@@ -162,9 +168,11 @@ export default function Ledger({ owner, today, initialFilter }: { owner: string;
       <div className="flex flex-wrap items-center gap-3">
         <h1 className="text-3xl font-black">家計簿</h1>
         <Link className="rounded-xl bg-slate-900 px-4 py-3 text-sm font-bold text-white"
-          href={"/kakeibo/dashboard?month=" + month + (filter === "経費" ? "&scope=business" : filter === "家計" ? "&scope=home" : "")}>ダッシュボード</Link>
+          href={"/kakeibo/dashboard" + query + (seed ? "&preview=" + seed : "")}>ダッシュボード</Link>
+        {!seed && <>
         <Link className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm font-bold text-blue-800" href="/kakeibo/recent">直近の一括編集</Link>
-        <Link className="rounded-xl bg-blue-600 px-4 py-3 text-sm font-bold text-white" href={"/kakeibo/fixed?month=" + month}>固定費一覧</Link>
+        <Link className="rounded-xl bg-blue-600 px-4 py-3 text-sm font-bold text-white" href={"/kakeibo/fixed?month=" + month}>固定費一覧</Link></>}
+        <ShareMode base={"/kakeibo"+query} seed={seed} disabled={busy || importing}/>
       </div>
       <fieldset disabled={busy || !!editing || importing} className="flex items-center gap-3 rounded-full bg-white px-2 font-bold shadow-sm">
         <button aria-label="前月" className="p-2" onClick={() => move(-1)}><ChevronLeft /></button>
@@ -253,14 +261,15 @@ export default function Ledger({ owner, today, initialFilter }: { owner: string;
         </div>}
       </div>
     </section>
-    <div className="flex flex-wrap items-center gap-2">
+    {!seed && <div className="flex flex-wrap items-center gap-2">
     <Import owner={owner} disabled={busy || !!editing} setImporting={setImporting} done={value => {
       setDayIndex(null); setMonth(value); setDraft({ ...draft, day: "" }); setMessage(""); reload();
     }} />
     {rows && <Filters owner={owner} rows={rows} active={active} choose={choose}/>}
-    </div>
+    </div>}
     {failed && <p role="alert" className="rounded-xl bg-red-50 p-4 text-red-800">明細を読み込めませんでした。 <button onClick={reload} className="underline">再読み込み</button></p>}
-    <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[clamp(11rem,16vw,16rem)_clamp(19rem,25vw,25rem)_minmax(0,1fr)]">
+    <div className={seed ? "" : "grid grid-cols-1 items-start gap-4 lg:grid-cols-[clamp(11rem,16vw,16rem)_clamp(19rem,25vw,25rem)_minmax(0,1fr)]"}>
+      {!seed && <>
       <section className={panel}>
         <h2 className="mb-2 text-xl font-bold">プリセット</h2>
         <Link href="/kakeibo/presets" className="mb-3 inline-block text-sm font-bold text-blue-700 underline">プリセット管理</Link>
@@ -304,7 +313,7 @@ export default function Ledger({ owner, today, initialFilter }: { owner: string;
           {editing && <button type="button" className="col-span-2" onClick={() => { setEditing(""); setDraft({...blank, scope: filter === "経費" ? "経費" : "家計"}); }}>編集をやめる</button>}
         </fieldset>
         <p role="status" className="mt-2 text-sm">{message}</p>
-      </form>
+      </form></>}
       <section className={panel}>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-xl font-bold">{m}月{dayIndex !== null && (dayIndex+1)+"日"}の明細 {details && <small className="text-slate-500">{filter}・{active && active.label+"・"}{details.length}件</small>}</h2>
@@ -326,14 +335,14 @@ export default function Ledger({ owner, today, initialFilter }: { owner: string;
           </div>
           <div className="flex items-center justify-between gap-2 text-sm text-slate-600">
             <span className="break-all"><b className={"mr-2 rounded-md px-2 py-1 text-xs " + tone(row.scope)}>{row.scope ?? "家計"}</b>{[row.kind, row.category, row.purpose].filter(Boolean).join(" ・ ")}</span>
-            {row.fixed_id ? <Link className="shrink-0 py-3 font-bold text-blue-700" href={"/kakeibo/fixed?month=" + month}>固定費を編集</Link> :
+            {!seed && (row.fixed_id ? <Link className="shrink-0 py-3 font-bold text-blue-700" href={"/kakeibo/fixed?month=" + month}>固定費を編集</Link> :
             <fieldset disabled={busy || !!editing || importing} className="flex shrink-0 disabled:opacity-40">
               <button aria-label={row.name+"を編集"} className="p-3 text-blue-700" onClick={() => {
                 setDraft({ ...row, day: String(Number(row.entry_date.slice(-2))), amount: String(row.amount) });
                 setEditing(row.id); setMessage(""); form.current?.scrollIntoView();
               }}><Pencil size={17}/></button>
               <button aria-label={row.name+"を削除"} className="p-3" onClick={() => void save(row.id)}><Trash2 size={17}/></button>
-            </fieldset>}
+            </fieldset>)}
           </div>
           {byInput && <time dateTime={row.created_at} className="block text-xs text-slate-500">入力日時　{inputTime.format(new Date(row.created_at))}</time>}
           {row.note && <p className="break-all text-sm text-slate-600">{row.note}</p>}

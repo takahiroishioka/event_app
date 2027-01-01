@@ -6,18 +6,19 @@ import { createClient } from "@/lib/supabase/client";
 
 type Preset = { scope: string; id: string; label: string; name: string; kind: string; category: string; purpose: string };
 
-export function usePresets(owner: string) {
+export function usePresets(owner: string, enabled = true) {
   const [items, setItems] = useState<Preset[]>([]);
   const [error, setError] = useState(false);
   const [version, setVersion] = useState(0);
   useEffect(() => {
+    if (!enabled) return;
     let active = true;
     createClient().from("household_presets").select("*").eq("user_id", owner).order("label")
       .then(({ data, error }) => {
         if (active) { setError(!!error); setItems(data ?? []); }
       });
     return () => { active = false; };
-  }, [owner, version]);
+  }, [owner, version, enabled]);
   return { items, error, reload: () => setVersion(v => v + 1) };
 }
 
