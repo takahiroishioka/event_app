@@ -7,7 +7,7 @@ import { paymentDate, parseAmount } from "./amount";
 import { moveVisible, parseTags } from "./ordering";
 import { sameEntry, useDuplicateDialog } from "../DuplicateDialog";
 
-type Cost = { scope: string; id: string; name: string; category: string; purpose: string; payment_day: number; tags?: string[]; sort_order?: number | null };
+type Cost = { scope: string; id: string; name: string; category: string; purpose: string; payment_day: number; tags?: string[]; sort_order?: number | null; memo?: string };
 
 const chip = (on: boolean) => "rounded-full border px-3 py-1 text-sm break-all " +
   (on ? "border-blue-700 bg-blue-700 text-white" : "border-slate-200 bg-white text-slate-700");
@@ -38,7 +38,7 @@ function Cell({ cost, month, value, save, mark }: {
   }
   return <td className="border-b border-r border-slate-200 p-1">
     <input aria-label={cost.name + " " + month + "の金額"} inputMode="numeric" disabled={busy}
-      className="w-full min-w-24 rounded-md px-2 py-3 text-right tabular-nums placeholder:text-slate-300 focus:bg-blue-50 focus:outline-blue-600"
+      className="w-full min-w-24 rounded-md px-2 py-3 text-right tabular-nums placeholder:text-slate-300 focus:bg-white focus:outline-2 focus:outline-blue-600"
       placeholder="—" value={draft ?? value?.toLocaleString("ja-JP") ?? ""}
       onFocus={e => e.target.select()}
       onChange={e => { setDraft(e.target.value); mark(true); setStatus(""); }}
@@ -161,18 +161,38 @@ export default function FixedCosts({ owner, month }: { owner: string; month: str
     return true;
   }
 
+  function startEditing(cost: Cost, focusMemo = false) {
+    if (editing?.id !== cost.id) {
+      edit(cost);
+      setTagText((cost.tags ?? []).join("、"));
+    }
+    if (focusMemo) {
+      requestAnimationFrame(() => {
+        const input = document.getElementById("fixed-memo");
+        input?.focus({ preventScroll: true });
+        input?.scrollIntoView({ block: "center" });
+      });
+    } else window.scrollTo(0,0);
+  }
+
   async function saveItem(form: HTMLFormElement) {
     const data = new FormData(form);
     const text = (key: string) => String(data.get(key) ?? "").trim();
     const record = { user_id: owner, scope: text("scope"), name: text("name"), category: text("category"),
         ...(draft.length || editing?.tags ? { tags: draft } : {}),
+        ...(text("memo") || editing?.memo ? { memo: text("memo") } : {}),
         purpose: text("purpose"), payment_day: Number(text("day")) };
     setWriting(true);
     const table = db.from("household_fixed_costs");
     const query = editing ? table.update(record).eq("id",editing.id).eq("user_id",owner) : table.insert(record);
     const { data: result, error } = await query.select("*").single();
     setWriting(false);
-    if (error) { tell(error.code === "23505" ? "同じ勘定区分と名称の項目があります。" : "項目を保存できませんでした。"); return; }
+    if (error) {
+      if (error.code === "PGRST204" && error.message.includes("memo")) {
+        tell("固定費メモ用のSQLを適用してから保存してください。");
+      } else tell(error.code === "23505" ? "同じ勘定区分と名称の項目があります。" : "項目を保存できませんでした。");
+      return;
+    }
     setItems(old => editing ? old.map(item => item.id === editing.id ? result : item) : [...old,result]);
     setTagText("");
     form.reset(); edit(null); tell(record.name + "を保存しました。");
@@ -197,10 +217,9 @@ export default function FixedCosts({ owner, month }: { owner: string; month: str
           <label>家計／経費<select className={field} name="scope" defaultValue={editing?.scope ?? "家計"}><option>家計</option><option>経費</option></select></label>
           <label>勘定区分<input className={field} name="category" required maxLength={60} defaultValue={editing?.category ?? "インフラ"}/></label>
           <label>用途区分<input className={field} name="purpose" required maxLength={60} defaultValue={editing?.purpose ?? "消費"}/></label>
-          <label>支払日<select className={field} name="day" defaultValue={editing?.payment_day ?? 31}>
+          <label className="lg:col-span-2">支払日<select className={field} name="day" defaultValue={editing?.payment_day ?? 31}>
             {Array.from({ length: 31 }, (_,i) => <option key={i} value={i+1}>{i === 30 ? "月末" : (i+1)+"日"}</option>)}
           </select></label>
-          <button className={action}>{editing ? "更新する" : "＋ 項目を追加"}</button>
           <div className="col-span-full flex flex-wrap items-center gap-2">
             <label className="flex flex-wrap items-center gap-2">タグ
               <input className={field + " max-w-80"} value={tagText} placeholder="例：サブスク、月次"
@@ -212,7 +231,14 @@ export default function FixedCosts({ owner, month }: { owner: string; month: str
                 onClick={() => setTagText(toggle(draft,tag).join("、"))}>{tag}</button>)}
             <span className="text-xs font-normal text-slate-600">複数のタグは「、」で区切ります</span>
           </div>
-          {editing && <button type="button" onClick={() => { edit(null); setTagText(""); }}>編集をやめる</button>}
+          <label className="col-span-full lg:col-span-5">メモ（任意・全月共通）
+            <textarea id="fixed-memo" name="memo" rows={editing ? 5 : 2} defaultValue={editing?.memo ?? ""}
+              className={field + " resize-y"} placeholder="契約内容、更新日、料金変更の履歴など"/>
+          </label>
+          <div className="flex flex-wrap items-center gap-3 lg:flex-col">
+            <button className={action}>{editing ? "更新する" : "＋ 項目を追加"}</button>
+            {editing && <button type="button" onClick={() => { edit(null); setTagText(""); }}>編集をやめる</button>}
+          </div>
         </fieldset>
       </form>
       <section className="min-w-0 rounded-2xl bg-white p-4 shadow-sm">
@@ -241,8 +267,8 @@ export default function FixedCosts({ owner, month }: { owner: string; month: str
               </th>)}
             </tr></thead>
             <tbody>{visible.map((cost,index) => <tr key={cost.id} data-cost-row={index}
-              className={drag?.to === index ? "outline-2 -outline-offset-2 outline-blue-500 bg-blue-100" : "hover:bg-blue-50/50"}>
-              <th className="sticky left-0 z-10 max-w-56 border-b border-r border-slate-200 bg-white p-3 text-left">
+              className={drag?.to === index ? "outline-2 -outline-offset-2 outline-blue-500 bg-blue-100" : "hover:bg-blue-50/50 has-[input:focus]:bg-blue-100 has-[input:focus]:[&>th]:bg-blue-200"}>
+              <th className="sticky left-0 z-10 max-w-56 border-b border-r border-slate-200 bg-white/95 p-3 text-left">
                 <button disabled={locked} aria-label={cost.name+"を並べ替え"} className="float-left mr-2 cursor-grab touch-none select-none rounded bg-slate-100 px-2 py-1 text-xl text-slate-600 active:cursor-grabbing"
                   onKeyDown={e => {
                     if (e.key === "ArrowUp" || e.key === "ArrowDown") {
@@ -272,7 +298,12 @@ export default function FixedCosts({ owner, month }: { owner: string; month: str
                     setDrag(null);
                     if (row) void move(index,Number(row.dataset.costRow));
                   }}>⠿</button>
-                <button disabled={locked} className="break-all text-blue-800 underline" onClick={() => { edit(cost); setTagText((cost.tags ?? []).join("、")); window.scrollTo(0,0); }}>{cost.name}</button>
+                <button disabled={locked} className="break-all text-blue-800 underline" onClick={() => startEditing(cost)}>{cost.name}</button>
+                <button disabled={locked} onClick={() => startEditing(cost,true)}
+                  aria-label={cost.name + (cost.memo ? "のメモを確認・編集" : "にメモを追加")}
+                  className={cost.memo ? "ml-1 rounded bg-amber-100 px-1.5 py-1 text-xs text-amber-900" : "ml-1 px-1 py-1 text-xs font-normal text-slate-600"}>
+                  {cost.memo ? "メモあり" : "＋メモ"}
+                </button>
                 {!!cost.tags?.length && <div className="break-all text-xs text-blue-700">{cost.tags.map(t => "#"+t).join(" ")}</div>}
                 <div className="break-all text-xs font-normal text-slate-500">{cost.scope}・{cost.category}・{cost.purpose} ／ {cost.payment_day === 31 ? "月末" : cost.payment_day+"日"}</div>
               </th>

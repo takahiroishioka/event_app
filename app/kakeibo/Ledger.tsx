@@ -20,7 +20,10 @@ const blank = { day: "", name: "", amount: "", kind: "支出", category: "", pur
 const tone = (scope: string) => scope === "経費"
   ? "border-violet-200 bg-violet-100 text-violet-900 hover:bg-violet-200"
   : "border-teal-200 bg-teal-100 text-teal-900 hover:bg-teal-200";
-type Entry = Omit<typeof blank, "day" | "amount"> & { amount: number; id: string; entry_date: string; fixed_id?: string | null };
+type Entry = Omit<typeof blank, "day" | "amount"> & { amount: number; id: string; entry_date: string; created_at: string; fixed_id?: string | null };
+const inputTime = new Intl.DateTimeFormat("ja-JP", {
+  timeZone: "Asia/Tokyo", dateStyle: "short", timeStyle: "medium",
+});
 const yen = (n: number) => n.toLocaleString("ja-JP") + "円";
 const panel = "min-w-0 rounded-3xl border border-slate-200 bg-white/95 p-5 shadow-sm lg:p-4 xl:p-5";
 const field = "mt-1.5 block w-full min-w-0 rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-base font-normal focus:outline-blue-600";
@@ -29,9 +32,11 @@ export default function Ledger({ owner, today, initialFilter }: { owner: string;
   const db = createClient();
   const custom = usePresets(owner);
   const [filter, setFilter] = useState(initialFilter);
+  const [order, setOrder] = useState("date-desc");
   const [active, choose] = useState<Filter|null>(null);
   const { modal, confirmDuplicates } = useDuplicateDialog();
   const [importing, setImporting] = useState(false);
+  const [dayIndex, setDayIndex] = useState<number | null>(null);
   const [month, setMonth] = useState(today.slice(0, 7));
   const [draft, setDraft] = useState({ ...blank, scope: initialFilter === "経費" ? "経費" : "家計", day: String(Number(today.slice(-2))) });
   const [editing, setEditing] = useState("");
@@ -78,6 +83,7 @@ export default function Ledger({ owner, today, initialFilter }: { owner: string;
   function move(delta: number) {
     const date = new Date(year, m - 1 + delta, 1);
     if (date.getFullYear() < 1000 || date.getFullYear() > 9999) return;
+    setDayIndex(null);
     setMonth(date.getFullYear() + "-" + String(date.getMonth() + 1).padStart(2, "0"));
     setDraft({ ...draft, day: "" });
     setMessage("");
@@ -126,6 +132,14 @@ export default function Ledger({ owner, today, initialFilter }: { owner: string;
   const daily = Array<number>(days).fill(0);
   const totals = new Map<string, number>();
   const visible = rows?.filter(row => (filter === "すべて" || (row.scope ?? "家計") === filter) && matchesFilter(row,active));
+  const byInput = order.startsWith("input");
+  const direction = order.endsWith("asc") ? 1 : -1;
+  visible?.sort((a, b) => {
+    const date = byInput ? 0 : a.entry_date.localeCompare(b.entry_date);
+    return direction * (date || Date.parse(a.created_at) - Date.parse(b.created_at));
+  });
+  const details = dayIndex === null ? visible : visible?.filter(row =>
+    row.kind === "支出" && !row.fixed_id && Number(row.entry_date.slice(-2)) === dayIndex + 1);
   for (const row of visible ?? []) {
     if (row.kind === "収入") income += row.amount;
     else {
@@ -166,12 +180,16 @@ export default function Ledger({ owner, today, initialFilter }: { owner: string;
             if (!editing && scope !== "すべて") setDraft({ ...draft, scope });
           }} className={"rounded-full px-5 py-2 text-sm font-bold " + (filter === scope ? "bg-white text-blue-950" : "bg-white/15 text-white")}>{scope}</button>)}
       </div>
-      <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
-        {([["収支", income - expense], ["収入", income], ["支出", expense]] as const).map(([label, value], i) =>
-          <div key={label} className={i === 0 ? "col-span-2 sm:col-span-1" : ""}><div className="text-sm text-blue-100">{label}</div>
-            <strong className="text-xl tabular-nums sm:text-3xl">{rows ? yen(value) : "—"}</strong></div>)}
+      <div className="grid items-center gap-5 xl:grid-cols-[auto_minmax(0,1fr)]">
+        <dl className="grid w-fit max-w-full grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-6 gap-y-2 tabular-nums">
+          {([["収支", income - expense], ["収入", income], ["支出", expense]] as const).map(([label, value]) =>
+            <div key={label} className="contents">
+              <dt className="text-sm font-medium text-blue-100">{label}</dt>
+              <dd className="break-all text-right text-xl font-bold sm:text-2xl">{rows ? yen(value) : "—"}</dd>
+            </div>)}
+        </dl>
+        {visible && <SpendingCharts key={month + filter + (active?.id ?? "")} totals={totals} expense={expense} daily={daily} selected={dayIndex} select={setDayIndex}/>}
       </div>
-      {visible && <SpendingCharts key={month + filter + (active?.id ?? "")} totals={totals} expense={expense} daily={daily}/> }
       <div className="mt-4 flex flex-wrap items-center gap-x-6 gap-y-2 border-t border-white/20 pt-3 text-sm">
         {Array.from(totals, ([label, value]) => !["消費","浪費","投資"].includes(label) && <span className="break-all" key={label}>{label}　{yen(value)}</span>)}
         {visible && <span className="inline-flex items-center gap-2 font-bold text-amber-200"><Store size={16} aria-hidden/>コンビニご飯　{yen(convenienceTotal)}</span>}
@@ -237,7 +255,7 @@ export default function Ledger({ owner, today, initialFilter }: { owner: string;
     </section>
     <div className="flex flex-wrap items-center gap-2">
     <Import owner={owner} disabled={busy || !!editing} setImporting={setImporting} done={value => {
-      setMonth(value); setDraft({ ...draft, day: "" }); setMessage(""); reload();
+      setDayIndex(null); setMonth(value); setDraft({ ...draft, day: "" }); setMessage(""); reload();
     }} />
     {rows && <Filters owner={owner} rows={rows} active={active} choose={choose}/>}
     </div>
@@ -288,10 +306,20 @@ export default function Ledger({ owner, today, initialFilter }: { owner: string;
         <p role="status" className="mt-2 text-sm">{message}</p>
       </form>
       <section className={panel}>
-        <h2 className="text-xl font-bold">{m}月の明細 {visible && <small className="text-slate-500">{filter}・{active && active.label+"・"}{visible.length}件</small>}</h2>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-xl font-bold">{m}月{dayIndex !== null && (dayIndex+1)+"日"}の明細 {details && <small className="text-slate-500">{filter}・{active && active.label+"・"}{details.length}件</small>}</h2>
+          {dayIndex !== null && <button type="button" className="rounded-full bg-blue-50 px-3 py-2 text-sm font-bold text-blue-800" onClick={() => setDayIndex(null)}>固定費を除く支出 {yen(daily[dayIndex])}　月全体に戻す ×</button>}
+          <select aria-label="明細の並び順" className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+            value={order} onChange={e => setOrder(e.target.value)}>
+            <option value="date-desc">日付 ↓ 降順</option>
+            <option value="date-asc">日付 ↑ 昇順</option>
+            <option value="input-desc">入力日時 ↓ 降順</option>
+            <option value="input-asc">入力日時 ↑ 昇順</option>
+          </select>
+        </div>
         {!rows && !failed && <p className="py-6">読み込み中…</p>}
-        {visible?.length === 0 && <p className="py-8 text-center text-slate-500">該当する明細はありません。</p>}
-        {visible?.map(row => <article key={row.id} className="mt-4 border-t border-slate-200 pt-4">
+        {details?.length === 0 && <p className="py-8 text-center text-slate-500">該当する明細はありません。</p>}
+        {details?.map(row => <article key={row.id} className="mt-4 border-t border-slate-200 pt-4">
           <div className="flex items-start justify-between gap-3">
             <strong className="break-all">{Number(row.entry_date.slice(-2))}日　{row.name}</strong>
             <strong className={row.kind === "収入" ? "shrink-0 text-teal-700" : "shrink-0"}>{row.kind === "収入" ? "＋" : "−"}{yen(row.amount)}</strong>
@@ -307,6 +335,7 @@ export default function Ledger({ owner, today, initialFilter }: { owner: string;
               <button aria-label={row.name+"を削除"} className="p-3" onClick={() => void save(row.id)}><Trash2 size={17}/></button>
             </fieldset>}
           </div>
+          {byInput && <time dateTime={row.created_at} className="block text-xs text-slate-500">入力日時　{inputTime.format(new Date(row.created_at))}</time>}
           {row.note && <p className="break-all text-sm text-slate-600">{row.note}</p>}
         </article>)}
       </section>
