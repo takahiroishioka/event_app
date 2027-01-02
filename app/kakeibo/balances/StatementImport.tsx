@@ -126,7 +126,7 @@ export default function StatementImport({owner,month,rows,done}:{owner:string;mo
     {!!csv.length&&<button onClick={()=>{setCsv([]);tell("")}}>CSVの読込を取り消す</button>}
     {!csv.length&&current.length>0&&(bank==="rakuten"||bank==="sony")&&<>
       {dual&&<p>口座 {current.filter(r=>!isDebit(r)).length}件 ／ デビット {current.filter(isDebit).length}件。黄色は同日・同額・同じ入出金区分の候補です。重複分はチェックを外してください。両方にチェックすると二重計上されます。</p>}
-      <p>残高に含める {current.filter(r=>!r.excluded).length} / {current.length}件　{draft?"未保存":"登録済み"}</p>
+      <p>入出金の集計に含める {current.filter(r=>!r.excluded).length} / {current.length}件　{draft?"未保存":"登録済み"}</p>
       <div className="max-h-[40vh] overflow-auto">
        {current.map((r,i)=>({r,i})).sort((a,b)=>a.r.entry_date.localeCompare(b.r.entry_date)||a.r.amount-b.r.amount).map(({r,i})=><label key={i} className={"flex items-center gap-2 border-b py-2 "+(matches.has(matchKey(r))?"bg-amber-100":"")}>
          <input type="checkbox" checked={!r.excluded} onChange={()=>setDraft(current.map((t,j)=>i===j?{...t,excluded:!t.excluded}:t))}/>

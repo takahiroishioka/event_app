@@ -20,7 +20,7 @@ test("separate columns, same-day order and missing opening",()=>{
  const csv=[["日付","出金額","入金額","残高","摘要"],["2028/2/1","100","","400","A"],["2028/2/1","","500","500","B"]];
  const {entries}=parseRows(csv,1,detect(csv[0]),"paypay_bank","2028-02",true);
  const day=dailyBalances("2028-02",{...opening,paypay_bank:null},entries)[0];
- assert.equal(day.paypay_bank.reported,400);assert.equal(day.paypay_bank.balance,null);assert.equal(day.total,10000);
+ assert.equal(day.paypay_bank.reported,400);assert.equal(day.paypay_bank.balance,400);assert.equal(day.total,10400);
  assert.throws(()=>parseRows(csv,1,detect([]),"mizuho","2028-02",false));
 });
 test("zero, missing and invalid opening balances are distinct",()=>{
@@ -59,4 +59,12 @@ test("Sony JPY account export and debit PDF coexist",()=>{
  assert.equal(day.reported,400);
  input[1][3]="USD";
  assert.throws(()=>parseRows(input,1,detect(input[0]),"sony","2028-02",false));
+});
+
+test("bank balance overrides opening and never subtracts debit amounts again",()=>{
+ const row={entry_date:"2028-02-02",bank:"rakuten",kind:"支出",amount:300,name:"A",reported:123};
+ const days=dailyBalances("2028-02",opening,[row,{...row,source:"debit",reported:null}]);
+ assert.equal(days[0].rakuten.balance,10000);
+ assert.equal(days[1].rakuten.balance,123);
+ assert.equal(days[2].total,1123);
 });
