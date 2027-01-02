@@ -9,7 +9,7 @@ import { createClient } from "@/lib/supabase/client";
 import { asFixed, prepareFixed, slot, type Cost, type Saved } from "./pdfFixed";
 import type { Transaction } from "./csv";
 
-type Preview = { matches:Map<number,SavedMatch>; format?: "sony"|"paypay"|"csv"; source?: Transaction[]; fresh: Transaction[]; errors: string[] };
+type Preview = { matches:Map<number,SavedMatch>; format?: "sony"|"paypay"|"csv"|"rakuten"; source?: Transaction[]; fresh: Transaction[]; errors: string[] };
 
 type Draft={format:NonNullable<Preview["format"]>;source:Transaction[];fresh:Transaction[];fixed:string[];omit:number[];matched:number[]};
 const drafts=()=>createClient().from("household_import_drafts");
@@ -43,11 +43,28 @@ export default function Import({ choices=[], owner, disabled, done, setImporting
   const selected=sheetRows;
   const dates = selected.map(row => row.entry_date).sort();
   const total = (kind: string) => selected.reduce((sum, t) => sum + (t.kind === kind ? t.amount : 0), 0).toLocaleString("ja-JP");
-  async function load(file: File) {
+  async function load(file: File, rakuten?:File[]) {
     setRevision(null);setAdding(null);
     const pdf=/\.pdf$/i.test(file.name) || file.type==="application/pdf";
     setImporting(true); lock(true); show(null); tell("明細を照合中…");
     try {
+      if(rakuten){
+        if(rakuten.length>2)throw Error("口座とデビットのCSVを各1件選択してください。");
+        const {parseRakuten,reconcileRakuten}=await import("./rakuten");
+        const {decode}=await import("./csv");
+        const types=new Set<boolean>();
+        const rows:Transaction[]=[];
+        for(const f of rakuten){
+          const result=parseRakuten(decode(await f.arrayBuffer()));
+          if(!result)throw Error(f.name+" の列名を認識できません。楽天銀行の見出し付きCSVを選択してください。");
+          if(types.has(result.bank))throw Error("同じ種類のCSVが2件あります。口座とデビットを各1件選択してください。");
+          if(result.errors.length||!result.entries.length)throw Error(f.name+" "+(result.errors[0]??"明細がありません。"));
+          types.add(result.bank);
+          rows.push(...result.entries);
+        }
+        await prepare(reconcileRakuten(rows),"rakuten",rakuten.map(f=>f.name).join(" ＋ "));
+        return;
+      }
       const {readSony}=await import("./sony");
       const csv=pdf?null:await import("./csv");
       const text=csv?csv.decode(await file.arrayBuffer()):"";
@@ -67,7 +84,7 @@ export default function Import({ choices=[], owner, disabled, done, setImporting
   }
 
   async function prepare(entries:Transaction[],format:Draft["format"],label:string,draft?:Draft){
-      const identity=format==="paypay"?(await import("./paypay")).payKey:format==="sony"?(await import("./sony")).sonyKey:(await import("./csv")).keyOf;
+      const identity=format==="rakuten"?()=>"":format==="paypay"?(await import("./paypay")).payKey:format==="sony"?(await import("./sony")).sonyKey:(await import("./csv")).keyOf;
       const allDates = entries.map(t => t.entry_date).sort();
       const saved: Saved[] = [];
       const first=format?allDates[0].slice(0,7)+"-01":allDates[0];
@@ -184,6 +201,11 @@ export default function Import({ choices=[], owner, disabled, done, setImporting
     <a className="text-sm text-blue-700 underline" download="家計簿.csv" href={"data:text/csv;charset=utf-8," + encodeURIComponent("\uFEFF年月日,年,月,日,名称,区分,小計_税込,勘定区分,用途区分,備考,家計/経費\r\n")}>ひな形をダウンロード</a>
     <input className="my-3 block w-full text-sm file:mr-3 file:rounded-xl file:bg-blue-50 file:p-3 file:text-blue-800" aria-label="家計簿CSV・PayPay CSV・ソニー銀行PDF" type="file" accept=".csv,.pdf,application/pdf" disabled={disabled || busy || !!preview?.format}
       onChange={e => { const file = e.target.files?.[0]; e.target.value = ""; if (file) void load(file); }}/>
+    <label className="my-3 block font-bold">楽天銀行（口座・デビット）
+      <span className="block font-normal">入出金明細とデビット利用明細のCSVを各1件、同時に選択できます。片方だけでも取り込めます。</span>
+      <input type="file" multiple accept=".csv,text/csv" className="my-2 block w-full file:mr-3 file:rounded-xl file:bg-blue-50 file:p-3 file:text-blue-800"
+        disabled={disabled||busy||!!preview?.format} onChange={e=>{const files=Array.from(e.target.files??[]);e.target.value="";if(files.length)void load(files[0],files)}}/>
+    </label>
     {!preview?.format&&<button type="button" className="mb-2 rounded-lg bg-blue-50 p-3 font-bold text-blue-800" disabled={busy||disabled} onClick={resume}>下書きを再開</button>}
     <p role="status" className="break-all">{status}</p>
     {preview && <div className="mt-3 space-y-3 text-sm">
@@ -194,6 +216,7 @@ export default function Import({ choices=[], owner, disabled, done, setImporting
             {revision&&<button type="button" className="text-red-700 underline" onClick={discard}>下書きを削除</button>}
             <span>編集内容をアカウントに1件保存し、別の端末で再開できます。元ファイルは送信しません。</span>
           </div>
+          {preview.format==="rakuten"&&<p className="bg-amber-50 p-2">楽天銀行の照合候補 {preview.source!.filter(t=>t.note.includes("照合候補")).length}件を初期選択から除外。口座にデビットの記載があり、同日・同額・同じ入出金区分なら、1対1は利用店名のあるデビットを優先し、複数候補や未確定は口座を優先します。日付がずれた取引は手動で確認してください。</p>}
           {preview.format==="paypay"?<p>支払いと送金は支出、受け取りは収入として初期選択しています。チャージ・ポイント付与は必要な行だけ選択してください。</p>:
           preview.format==="sony"&&<p>取引日と円建てのご利用金額を使用します。未確定 {preview.source!.filter(t=>t.note.includes("未確定")).length}件は初期選択から除外。返品・取消は返金収入として扱います。</p>}
           {preview.format!=="csv"&&<p>固定費に振り分ける場合は、各行の「通常明細」から項目を選択してください。同じ固定費は月に1件までです。</p>}
