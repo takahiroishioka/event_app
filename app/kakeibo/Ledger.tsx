@@ -206,6 +206,7 @@ export default function Ledger({ owner, today, initialFilter, seed }: { seed: st
         {!seed && <>
         <TaskSpaceLink month={month} separate={busy||!!editing||importing}/>
         <Link className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm font-bold text-blue-800" href="/kakeibo/recent">直近の一括編集</Link>
+        <Link className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm font-bold text-blue-800" href={"/kakeibo/balances?month="+month}>口座残高</Link>
         <Link className="rounded-xl bg-blue-600 px-4 py-3 text-sm font-bold text-white" href={"/kakeibo/fixed?month=" + month}>固定費一覧</Link></>}
         <ShareMode base={"/kakeibo"+query} seed={seed} disabled={busy || importing}/>
       </div>
