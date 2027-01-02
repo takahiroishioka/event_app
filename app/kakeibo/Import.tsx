@@ -1,6 +1,8 @@
 "use client";
 
 import {categoryOptions} from "./CategoryField";
+import AmountReview from "./AmountReview";
+import {sameDayAmounts,type MatchGroup} from "./sameDayAmounts";
 import NewFixedCost from "./NewFixedCost";
 import PdfSheet from "./PdfSheet";
 import { useState } from "react";
@@ -9,7 +11,7 @@ import { asFixed, prepareFixed, slot, type Cost, type Saved } from "./pdfFixed";
 import type { Transaction } from "./csv";
 import { useDuplicateDialog } from "./DuplicateDialog";
 
-type Preview = { format?: "sony"|"paypay"; source?: Transaction[]; fresh: Transaction[]; duplicates: Transaction[]; errors: string[] };
+type Preview = { groups?:MatchGroup[]; format?: "sony"|"paypay"; source?: Transaction[]; fresh: Transaction[]; duplicates: Transaction[]; errors: string[] };
 
 export default function Import({ choices=[], owner, disabled, done, setImporting }: { choices?:string[]; owner: string; disabled: boolean; done: (month: string) => void; setImporting: (value: boolean) => void }) {
   const [preview, show] = useState<Preview | null>(null);
@@ -26,17 +28,21 @@ export default function Import({ choices=[], owner, disabled, done, setImporting
   const used=new Set<string>();
   const unavailable=new Set<number>();
   const sheetRows:Saved[]=[];
+  const reviewRows:Transaction[]=[];
   if(preview?.format) preview.fresh.forEach((t,i)=>{
     const c=costs.find(c=>c.id===fixed[i]);
     const key=slot(t,fixed[i]);
-    if(c && (occupied.has(key)||used.has(key))){unavailable.add(i);return;}
-    if(omit.has(i)) return;
-    if(c) used.add(key);
     const original=preview.source![i];
     const entry={...t,name:t.name.trim(),category:t.category.trim(),note:[original.note,t.note.trim()].filter(Boolean).join(" ／ ")};
-    sheetRows.push(c?{...asFixed(entry,c),name:entry.name}:entry);
+    const current=c?{...asFixed(entry,c),name:entry.name}:entry;
+    reviewRows.push(current);
+    if(c && (occupied.has(key)||used.has(key))){unavailable.add(i);return;}
+    if(omit.has(i))return;
+    if(c)used.add(key);
+    sheetRows.push(current);
   });
-  const selected = preview?.format ? sheetRows : preview ? include ? [...preview.fresh, ...preview.duplicates] : preview.fresh : [];
+  const freshRows=preview?.fresh.filter((_,i)=>!omit.has(i))??[];
+  const selected=preview?.format?sheetRows:include&&preview?[...freshRows,...preview.duplicates]:freshRows;
   const dates = selected.map(row => row.entry_date).sort();
   const total = (kind: string) => selected.reduce((sum, t) => sum + (t.kind === kind ? t.amount : 0), 0).toLocaleString("ja-JP");
   async function load(file: File) {
@@ -81,10 +87,12 @@ export default function Import({ choices=[], owner, disabled, done, setImporting
         if(error) throw Error("固定費一覧を取得できませんでした。再度お試しください。");
         const plan=prepareFixed(fresh,saved);
         setCosts(data);setFixed(plan.ids);setOccupied(plan.occupied);exclude(plan.omit);
-        show({format,source:fresh,fresh:fresh.map(t=>({...t,note:""})),duplicates,errors});
+        show({groups:sameDayAmounts(fresh,saved),format,source:fresh,fresh:fresh.map(t=>({...t,note:""})),duplicates,errors});
       } else {
         const {compare}=await import("./csv");
-        show({ ...compare(entries,saved), errors });
+        const result=compare(entries,saved);
+        exclude(new Set());
+        show({ ...result, groups:sameDayAmounts(result.fresh,saved), errors });
       }
       tell(file.name + "　全" + entries.length + "件");
     } catch (e) { setImporting(false); tell(e instanceof Error ? e.message : "ファイルを確認してください。"); }
@@ -130,6 +138,12 @@ export default function Import({ choices=[], owner, disabled, done, setImporting
         {!!preview.duplicates.length && <details><summary className="cursor-pointer">登録済みと一致する明細　{preview.duplicates.length}件（通常は除外）</summary>
           <div className="max-h-44 overflow-auto">{preview.duplicates.map((t,i) => <p key={i}>{t.entry_date}　{t.scope}　{t.name}　{t.amount}円</p>)}</div>
           {!preview.format && <label><input type="checkbox" checked={include} disabled={busy} onChange={e=>toggle(e.target.checked)}/> 一致した明細も追加する（二重登録に注意）</label>}</details>}
+        {preview.groups&&!!preview.fresh.length&&<AmountReview groups={preview.groups} rows={preview.format?reviewRows:preview.fresh}
+          omit={omit} unavailable={unavailable} busy={busy} toggle={(i,checked)=>exclude(old=>{
+            const next=new Set(old);
+            if(checked)next.delete(i);else next.add(i);
+            return next;
+          })}/>}
         {preview.format && !!preview.fresh.length && <fieldset disabled={busy} className="min-w-0 space-y-2">
           {preview.format==="paypay"?<p>支払いと送金は支出、受け取りは収入として初期選択しています。チャージ・ポイント付与は必要な行だけ選択してください。</p>:
           <p>取引日と円建てのご利用金額を使用します。未確定 {preview.source!.filter(t=>t.note.includes("未確定")).length}件は初期選択から除外。返品・取消は返金収入として扱います。</p>}
