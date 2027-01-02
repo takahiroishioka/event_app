@@ -30,7 +30,7 @@ export default function NewFixedCost({editingEntry=false,categories,row,owner,co
     try{
       const {data:cost,error}=await createClient().from("household_fixed_costs")
         .insert(item).select("id,name,scope,category,purpose").single();
-      if(error?.code==="23505")return tell("同じ固定費が登録済みです。固定費一覧をご確認ください。");
+      if(error?.code==="23505")return tell("同じ固定費が登録済みです。固定費一覧で非表示の項目もご確認ください。");
       if(error||!cost)throw Error();
       created(cost);
     }catch{tell("固定費を追加できませんでした。通信状態をご確認ください。")}
