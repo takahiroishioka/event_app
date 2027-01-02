@@ -6,9 +6,9 @@ export default function FixedTrends({ trends, year }: {
   trends: ReturnType<typeof fixedTrends>; year: number;
 }) {
   return <section className="rounded-3xl border border-slate-200 bg-white/95 p-5 shadow-sm sm:p-6">
-    <h2 className="text-lg font-bold">{year}年の食費・通信費・変動固定費の推移</h2>
+    <h2 className="text-lg font-bold">{year}年の項目別支出の月別推移</h2>
     <p className="mt-1 text-sm text-slate-600">{trends.length
-      ? "食費と通信費は勘定区分ごとの合計です。その他の固定費は月額が変わった項目を表示します。空欄は未入力です。"
+      ? "電気代・水道代・ガス代は勘定区分と名称、通信費・食費は勘定区分で集計します。記録のない月は「—」で表示します。"
       : "この年に対象の支出はありません。"}</p>
     <div className="grid gap-x-8 lg:grid-cols-2">
       {trends.map(([id,{name, category, values}]) => {
