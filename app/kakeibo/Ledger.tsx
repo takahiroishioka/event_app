@@ -168,7 +168,6 @@ export default function Ledger({ owner, today, initialFilter, seed }: { seed: st
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div className="flex flex-wrap items-center gap-3">
         <h1 className="text-3xl font-black">家計簿</h1>
-        <Link className="rounded-xl bg-blue-50 px-4 py-3 text-sm font-bold text-blue-800" href={"/kakeibo/calendar"+query+(dayIndex===null?"":"&day="+(dayIndex+1))+(seed?"&preview="+seed:"")}>月間＋単日</Link>
         <Link className="rounded-xl bg-slate-900 px-4 py-3 text-sm font-bold text-white"
           href={"/kakeibo/dashboard" + query + (seed ? "&preview=" + seed : "")}>ダッシュボード</Link>
         {!seed && <>

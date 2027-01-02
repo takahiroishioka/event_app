@@ -71,7 +71,6 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
       <h1 className="text-2xl font-black sm:text-3xl">収支ダッシュボード</h1>
       <ShareMode base={"/kakeibo/dashboard?month="+month+"&scope="+scope} seed={seed}/>
       <div className="flex flex-wrap items-center gap-4 text-sm font-bold">
-        <Link className="rounded-xl bg-blue-50 px-4 py-3 text-sm font-bold text-blue-800" href={"/kakeibo/calendar?month="+month+"&scope="+scope+suffix}>月間＋単日</Link>
         {!seed && <TaskSpaceLink month={month}/>}
         {!seed && <Link className="text-blue-800" href={"/kakeibo/fixed?month="+month}>固定費一覧</Link>}
         <Link className="flex items-center gap-1 rounded-xl bg-blue-600 px-4 py-3 text-white" href={ledger}>{seed ? "明細を見る" : "明細・入力"} <ArrowUpRight size={16}/></Link>
