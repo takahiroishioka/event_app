@@ -1,7 +1,7 @@
 "use client";
 import {useRef,useState} from "react";
 import {createClient} from "@/lib/supabase/client";
-import {accounts,labels,uses,type Account,type Entry} from "./calculate";
+import {combineStatements,isDebit,overlaps,matchKey,accounts,labels,uses,type Account,type Entry} from "./calculate";
 import {detect,parseRows,columns} from "./statement";
 
 export default function StatementImport({owner,month,rows,done}:{owner:string;month:string;rows:Entry[];done:(bank:Account,entries:Entry[])=>void}){
@@ -13,19 +13,53 @@ export default function StatementImport({owner,month,rows,done}:{owner:string;mo
  const [reverse,flip]=useState(false);
  const [busy,lock]=useState(false);
  const [error,tell]=useState("");
- async function read(file:File){
+
+ const [draft,setDraft]=useState<Entry[]|null>(null);
+ const dual=bank==="sony"||bank==="rakuten";
+ const saved=rows.filter(t=>t.bank===bank);
+ const current=draft??saved;
+ const matches=overlaps(current);
+ function reset(){setDraft(null);setCsv([]);tell("")}
+ function stage(entries:Entry[],debit:boolean){
+   const n=current.filter(r=>isDebit(r)===debit).length;
+   if(n&&!confirm((debit?"デビット":"口座")+"の"+n+"件を置き換えますか？ 同じ種類の集計チェックも初期化されます。"))return;
+   setDraft(combineStatements(current,entries,debit));setCsv([]);tell("");
+ }
+ async function read(file:File,debit=false){
    lock(true);tell("");setCsv([]);
    try{
+
+     function convert(items:import("../csv").Transaction[]){
+       const entries=items.filter(r=>r.entry_date.startsWith(month+"-")).map(({entry_date,amount,kind,name}):Entry=>{
+         if(kind!=="支出"&&kind!=="収入")throw Error("入出金区分を確認してください。");
+         return {entry_date,amount,kind,name,bank,reported:null,source:debit?"debit":"pdf"};
+       });
+       if(!entries.length)throw Error(month+" の明細がありません。");
+       return entries;
+     }
+     if(bank==="sony"&&debit){
+       const {readSony}=await import("../sony");
+       stage(convert(await readSony(file)),true);return;
+     }
      const {decode}=await import("../csv");
      const {read,utils}=await import("xlsx");
      const text=decode(await file.arrayBuffer()).replace(/^\uFEFF/,"");
+     if(bank==="rakuten"){
+       const result=(await import("../rakuten")).parseRakuten(text);
+       if(debit){
+         if(!result||result.bank)return tell("楽天デビットの利用明細CSVを選んでください。");
+         if(result.errors.length)return tell(result.errors[0]);
+         stage(convert(result.entries),true);return;
+       }
+       if(result&&!result.bank)return tell("デビットCSVは「デビット」の欄から選んでください。");
+     }
      const book=read(text,{type:"string",raw:true,FS:",",cellFormula:false});
      const input=utils.sheet_to_json<string[]>(book.Sheets[book.SheetNames[0]],{header:1,raw:true,defval:"",blankrows:true}).map(r=>r.map(String));
      if(!input.length)throw Error();
      if(input.some(r=>r.includes("取引方法")&&r.includes("取引番号")&&r.includes("支払い区分")))return tell("PayPayアプリの履歴です。銀行口座の入出金CSVを選択してください。");
      const index=input.findIndex(r=>detect(r).date>=0);
      setCsv(input);setStart(index+1);setMap(detect(input[Math.max(0,index)]));flip(false);
-   }catch{tell("CSVを読み込めませんでした。")}
+   }catch(e){tell(e instanceof Error?e.message:"明細を読み込めませんでした。")}
    finally{lock(false);}
  }
  let parsed:ReturnType<typeof parseRows>|undefined;
@@ -33,23 +67,24 @@ export default function StatementImport({owner,month,rows,done}:{owner:string;mo
  if(csv.length)try{parsed=parseRows(csv,start,map,bank,month,reverse)}catch(e){problem=e instanceof Error?e.message:"列指定を確認してください。"}
  const count=rows.filter(t=>t.bank===bank).length;
  async function save(entries:Entry[]){
-   if(count&&!confirm(labels[bank]+" "+month+" の登録済み"+count+"件を、今回の"+entries.length+"件に置き換えますか？"))return;
+   if(!dual&&count&&!confirm(labels[bank]+" "+month+" の登録済み"+count+"件を、今回の"+entries.length+"件に置き換えますか？"))return;
    lock(true);tell("");
    try{
      const {error}=await createClient().from("household_bank_statements").upsert({user_id:owner,month_start:month+"-01",bank,entries},{onConflict:"user_id,month_start,bank"});
      if(error)throw error;
-     done(bank,entries);dialog.current?.close();setCsv([]);
+     done(bank,entries);dialog.current?.close();reset();
    }catch{tell("保存できませんでした。")}
    finally{lock(false);}
  }
  return <>
-  <button className="rounded-lg bg-blue-700 px-3 py-2 font-bold text-white" onClick={()=>dialog.current?.showModal()}>銀行CSVを全件登録</button>
-  <dialog ref={dialog} aria-label="銀行CSV取込" onCancel={e=>{if(busy)e.preventDefault()}} className="fixed inset-0 m-auto max-h-[90dvh] w-[94vw] max-w-3xl overflow-auto rounded-xl bg-white p-5 backdrop:bg-black/40">
+  <button className="rounded-lg bg-blue-700 px-3 py-2 font-bold text-white" onClick={()=>dialog.current?.showModal()}>銀行明細の登録・照合</button>
+  <dialog ref={dialog} aria-label="銀行明細取込" onClose={reset} onCancel={e=>{if(busy)e.preventDefault()}} className="fixed inset-0 m-auto max-h-[90dvh] w-[94vw] max-w-3xl overflow-auto rounded-xl bg-white p-5 backdrop:bg-black/40">
    <fieldset disabled={busy} className="space-y-3 [&_select]:block [&_select]:w-full [&_select]:rounded [&_select]:border [&_select]:p-2">
     <div className="flex justify-between font-bold"><h2>{month} 銀行明細の登録</h2><button onClick={()=>{dialog.current?.close();setCsv([]);tell("")}}>閉じる</button></div>
-    <p>振替・ATM出金を含む1か月分の入出金CSVを選択してください。再登録すると、その銀行の対象月の明細を全件置き換えます。</p>
-    <select aria-label="銀行" value={bank} onChange={e=>choose(e.target.value as Account)}>{accounts.map(a=><option key={a} value={a}>{labels[a]}（{uses[a]}）</option>)}</select>
-    <input type="file" accept=".csv,text/csv" className="w-full file:rounded file:bg-blue-50 file:p-2" onChange={e=>{const file=e.target.files?.[0];e.target.value="";if(file)void read(file)}}/>
+    <select aria-label="銀行" value={bank} onChange={e=>{if(draft&&!confirm("未保存の変更を破棄しますか？"))return;reset();choose(e.target.value as Account)}}>{accounts.map(a=><option key={a} value={a}>{labels[a]}（{uses[a]}）</option>)}</select>
+    <p>{dual?"口座とデビットを別々に読み込めます。口座CSVは列を確認して表に追加してください。":"振替・ATM出金を含む1か月分のCSVを登録します。"} 再登録は対象月の同じ種類のみ置き換えます。</p>
+    <label className="block font-bold">口座CSV
+    <input type="file" accept=".csv,text/csv" className="w-full file:rounded file:bg-blue-50 file:p-2" onChange={e=>{const file=e.target.files?.[0];e.target.value="";if(file)void read(file)}}/></label>
     {!!csv.length&&<>
      <label>明細開始行 <input className="w-20 rounded border p-2" type="number" min="1" max={csv.length} value={start+1} onChange={e=>{const n=Number(e.target.value)-1;if(Number.isInteger(n)&&n>=0&&n<csv.length){setStart(n);setMap(detect(csv[Math.max(0,n-1)]))}}}/></label>
      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
@@ -65,8 +100,23 @@ export default function StatementImport({owner,month,rows,done}:{owner:string;mo
      {parsed&&<>
        <p>対象月 {parsed.entries.length}件 ／ 対象月外 {parsed.outside}件（登録しません）</p>
        <div className="max-h-52 overflow-auto">{parsed.entries.map((t,i)=><div className="flex gap-2 border-b py-1" key={i}>{t.entry_date}<span className="flex-1 break-all">{t.name}</span>{t.kind==="支出"?"出金":"入金"} {t.amount.toLocaleString()}円</div>)}</div>
-       <button className="rounded-lg bg-blue-700 p-3 font-bold text-white" onClick={()=>void save(parsed!.entries)}>{labels[bank]}の{parsed.entries.length}件を{count?"置換":"登録"}</button>
+       {dual?<button className="rounded bg-blue-700 p-3 text-white" onClick={()=>stage(parsed!.entries,false)}>口座明細を下の表に追加</button>:<button className="rounded-lg bg-blue-700 p-3 font-bold text-white" onClick={()=>void save(parsed!.entries)}>{labels[bank]}の{parsed.entries.length}件を{count?"置換":"登録"}</button>}
      </>}
+    </>}
+    {dual&&<label className="block font-bold">デビット{bank==="sony"?"PDF":"CSV"}
+      <input disabled={!!csv.length} className="block w-full file:bg-blue-50 file:p-2" type="file" accept={bank==="sony"?".pdf,application/pdf":".csv,text/csv"} onChange={e=>{const f=e.target.files?.[0];e.target.value="";if(f)void read(f,true)}}/>
+    </label>}
+    {!!csv.length&&<button onClick={()=>{setCsv([]);tell("")}}>CSVの読込を取り消す</button>}
+    {!csv.length&&current.length>0&&(bank==="rakuten"||bank==="sony")&&<>
+      {dual&&<p>口座 {current.filter(r=>!isDebit(r)).length}件 ／ デビット {current.filter(isDebit).length}件。黄色は同日・同額・同じ入出金区分の候補です。重複分はチェックを外してください。両方にチェックすると二重計上されます。</p>}
+      <p>残高に含める {current.filter(r=>!r.excluded).length} / {current.length}件　{draft?"未保存":"登録済み"}</p>
+      <div className="max-h-[40vh] overflow-auto">
+       {current.map((r,i)=>({r,i})).sort((a,b)=>a.r.entry_date.localeCompare(b.r.entry_date)||a.r.amount-b.r.amount).map(({r,i})=><label key={i} className={"flex items-center gap-2 border-b py-2 "+(matches.has(matchKey(r))?"bg-amber-100":"")}>
+         <input type="checkbox" checked={!r.excluded} onChange={()=>setDraft(current.map((t,j)=>i===j?{...t,excluded:!t.excluded}:t))}/>
+         {r.entry_date.slice(5)} {r.source==="debit"?"デビット":r.source==="pdf"?"PDF":"口座"}<span className="flex-1 break-all">{r.name}</span>{r.kind==="支出"?"−":"＋"}{r.amount.toLocaleString()}円
+       </label>)}
+      </div>
+      {draft&&<button className="rounded bg-blue-700 p-3 font-bold text-white" onClick={()=>void save(draft)}>明細と集計チェックを保存</button>}
     </>}
     {error&&<p role="alert">{error}</p>}
    </fieldset>

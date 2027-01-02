@@ -6,13 +6,16 @@ export function detect(header:string[]):Mapping{
   const col=(re:RegExp)=>h.findIndex(c=>re.test(c));
   return {date:col(/^(取引日付?|取引年月日|年月日|日付|勘定日)$/),name:col(/^(入出金先内容|入出金内容|摘要|取引内容|内容|取引先|明細|摘要内容|備考)$/),
     net:col(/^(入出金額?|取引金額|金額)$/),debit:col(/^(出金(金額|額)?|支払(い)?(金額|額)?|引出(し)?(金額|額)?)$/),
-    credit:col(/^(入金(金額|額)?|預(り|かり|け入れ)?(金額|額)?)$/),balance:col(/残高/)};
+    credit:col(/^(入金(金額|額)?|預(入|り|かり|け入れ)?(金額|額)?)$/),balance:col(/残高/)};
 }
 export function parseRows(rows:string[][],start:number,map:Mapping,bank:Account,month:string,reverse:boolean){
   const entries:Entry[]=[];
   if(map.date<0||(map.net<0&&(map.debit<0||map.credit<0)))throw Error("日付と、符号付き金額または出金・入金の両列を指定してください。");
   const used=[map.date,map.name,map.balance,...(map.net>=0?[map.net]:[map.debit,map.credit])].filter(n=>n>=0);
   if(new Set(used).size!==used.length)throw Error("同じ列を複数の項目に指定しています。");
+  const header=rows[start-1]??[];
+  const currency=bank==="sony"?header.indexOf("通貨"):-1;
+  const info=bank==="sony"?header.indexOf("参考情報"):-1;
   let outside=0;
   rows.slice(start).forEach((r,i)=>{
     const fail=()=>{throw Error((start+i+1)+"行目の日付・金額・列指定を確認してください。")};
@@ -23,8 +26,10 @@ export function parseRows(rows:string[][],start:number,map:Mapping,bank:Account,
     const day=[d[1],d[2].padStart(2,"0"),d[3].padStart(2,"0")].join("-");
     if(!Number.isFinite(Date.parse(day))||new Date(day).toISOString().slice(0,10)!==day)return fail();
     if(!day.startsWith(month+"-")){outside++;return;}
+    if(currency>=0&&raw(currency)!=="JPY")throw Error("日本円の明細を選択してください。");
     const money=(j:number)=>{
-      const s=raw(j).replace(/[¥円\s]/g,"").replace(/^[△▲−]/,"-");
+      const value=raw(j);
+      const s=(bank==='sony'?value.replace(/\.0+$/,''):value).replace(/[¥円\s]/g,"").replace(/^[△▲−]/,"-");
       if(!s||s==="-")return null;
       if(!/^[+-]?(?:\d+|\d{1,3}(?:,\d{3})+)$/.test(s))return fail();
       const n=Number(s.replaceAll(",",""));
@@ -34,7 +39,7 @@ export function parseRows(rows:string[][],start:number,map:Mapping,bank:Account,
     const credit=map.net<0?(money(map.credit)??0):0;
     const net=map.net>=0?money(map.net):credit-debit;
     if(net===null||credit<0||(debit&&credit))return fail();
-    entries.push({entry_date:day,name:raw(map.name)||"摘要なし",bank,amount:Math.abs(net),kind:net<0?"支出":"収入",reported:money(map.balance)});
+    entries.push({entry_date:day,name:[raw(map.name),info!==map.name?raw(info):""].filter(Boolean).join(" ／ ")||"摘要なし",bank,amount:Math.abs(net),kind:net<0?"支出":"収入",reported:money(map.balance)});
   });
   if(!entries.length)throw Error(month+" の明細がありません。");
   if(reverse)entries.reverse();

@@ -2,7 +2,7 @@ export const accounts=["rakuten","sony","paypay_bank","mizuho"] as const;
 export type Account=typeof accounts[number];
 export const labels={rakuten:"楽天銀行",sony:"ソニー銀行",paypay_bank:"PayPay銀行",mizuho:"みずほ銀行"};
 export const uses={rakuten:"家族共用",sony:"事業",paypay_bank:"個人",mizuho:"証券用"};
-export type Entry={entry_date:string;amount:number;kind:"収入"|"支出";name:string;bank:Account;reported:number|null};
+export type Entry={source?:'bank'|'debit'|'pdf';excluded?:boolean;entry_date:string;amount:number;kind:"収入"|"支出";name:string;bank:Account;reported:number|null};
 export type Opening=Record<Account,number|null>;
 export function parseBalance(value:string){
   const s=value.normalize("NFKC").trim().replace(/^−/,"-");
@@ -21,7 +21,8 @@ export function dailyBalances(month:string,opening:Opening,rows:Entry[]){
     const a=row.bank;
     const day=days[Number(row.entry_date.slice(-2))-1];
     if(!accounts.includes(a)||day?.date!==row.entry_date)continue;
-    day[a].reported=row.reported;
+    if(row.reported!=null)day[a].reported=row.reported;
+    if(row.excluded)continue;
     day[a][row.kind==="支出"?"expense":"income"]+=row.amount;
   }
   const running={...opening};
@@ -32,4 +33,15 @@ export function dailyBalances(month:string,opening:Opening,rows:Entry[]){
     day.total=(day.total??0)+running[a];
   }
   return days;
+}
+
+export function isDebit(r:Entry){return r.source==="debit"||r.source==="pdf"}
+export function combineStatements(saved:Entry[],incoming:Entry[],debit:boolean){
+  return [...saved.filter(r=>r.bank===incoming[0]?.bank&&isDebit(r)!==debit),
+    ...incoming.map((r):Entry=>({...r,source:debit?(r.bank==="sony"?"pdf":"debit"):"bank"}))].sort((a,b)=>a.entry_date.localeCompare(b.entry_date));
+}
+export function matchKey(r:Entry){return [r.entry_date,r.kind,r.amount].join("/")}
+export function overlaps(entries:Entry[]){
+  const bank=new Set(entries.filter(r=>!isDebit(r)).map(matchKey));
+  return new Set(entries.filter(r=>isDebit(r)&&bank.has(matchKey(r))).map(matchKey));
 }
