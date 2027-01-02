@@ -8,7 +8,7 @@ import { redirect } from "next/navigation";
 import { ChevronLeft, ChevronRight, ArrowUpRight } from "lucide-react";
 import SiteHeader from "@/components/SiteHeader";
 import { createClient } from "@/lib/supabase/server";
-import { summarize, type Item } from "./summary";
+import { purposeOrder, type PurposeTotals, summarize, type Item } from "./summary";
 
 export const metadata = { title: "収支ダッシュボード | 家計簿", robots: { index: false } };
 const yen = (n: number) => n.toLocaleString("ja-JP") + "円";
@@ -17,20 +17,44 @@ const card = "min-w-0 rounded-3xl border border-slate-200 bg-white/95 p-5 shadow
 const scopes = { all:"すべて", home:"家計", business:"経費" };
 const colors = ["bg-blue-600","bg-teal-500","bg-violet-500","bg-amber-500","bg-sky-500"];
 
-function Breakdown({ title, rows, total }: { title: string; rows: [string,number][]; total: number }) {
+const shades = {消費:1,浪費:0.62,投資:0.32,未分類:1};
+function Breakdown({ title, rows, total, parts }: { parts?: Map<string,PurposeTotals>; title: string; rows: [string,number][]; total: number }) {
   return <section className={card}>
     <h2 className="text-lg font-bold">{title}</h2>
+    {parts && rows.length>0 && <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600">
+      {purposeOrder.filter(p=>p!=="未分類" || Array.from(parts.values()).some(v=>v.未分類)).map(p=>
+        <span key={p} className="inline-flex items-center gap-1"><i className={"h-3 w-3 rounded-sm "+(p==="未分類"?"bg-slate-400":"bg-blue-600")} style={{opacity:shades[p]}}/>{p}</span>)}
+      <span>項目を押すと内訳を表示</span>
+    </div>}
     {!rows.length && <p className="py-6 text-sm text-slate-500">この月の支出はありません。</p>}
     <div className="mt-4 max-h-80 space-y-4 overflow-auto">
-      {rows.map(([name,value],i) => <div key={name}>
+      {rows.map(([name,value],i) => {
+        const group=parts?.get(name);
+        const color=colors[i%colors.length];
+        const labels=purposeOrder.filter(p=>p!=="未分類" || group?.未分類);
+        const bar=<>
         <div className="mb-1.5 flex items-baseline justify-between gap-2 text-sm">
           <span className="break-all">{name}</span>
           <span className="shrink-0 font-bold">{yen(value)} <span className="inline-block w-12 text-right font-normal text-slate-500">{percent(value,total)}%</span></span>
         </div>
         <div className="h-2 overflow-hidden rounded-full bg-slate-100">
-          <div className={"h-full rounded-full "+colors[i%colors.length]} style={{width:100*value/total+"%"}}/>
+          <div className={"flex h-full overflow-hidden rounded-full "+(group?"bg-white":color)} style={{width:(total?100*value/total:0)+"%"}}>
+            {group && labels.map(p=><span key={p} className={p==="未分類"?"bg-slate-400":color}
+              style={{width:(value?100*group[p]/value:0)+"%",opacity:shades[p]}}/>)}
+          </div>
         </div>
-      </div>)}
+        </>;
+        if(!group)return <div key={name}>{bar}</div>;
+        return <details key={name}>
+          <summary className="cursor-pointer list-none" title={labels.map(p=>p+" "+yen(group[p])).join(" ／ ")}>{bar}</summary>
+          <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs tabular-nums">
+            {labels.map(p=><span key={p} className="inline-flex items-center gap-1">
+              <i className={"h-2.5 w-2.5 rounded-sm "+(p==="未分類"?"bg-slate-400":color)} style={{opacity:shades[p]}}/>
+              {p} {yen(group[p])}
+            </span>)}
+          </div>
+        </details>;
+      })}
     </div>
   </section>;
 }
@@ -62,7 +86,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
     items.push(...data);
     if (data.length < 500) break;
   }
-  const {months,current,fixed,variable,categories,purposes} = summarize(items,month,scopes[scope]);
+  const {months,current,fixed,variable,categories,purposes,byCategory} = summarize(items,month,scopes[scope]);
   const {income,expense,count} = current;
   const max = Math.max(1,...months.flatMap(t=>[t.income,t.expense]));
   const balance = months.reduce((sum,t)=>sum+t.income-t.expense,0);
@@ -123,7 +147,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
     </section>
     <FixedTrends year={year} trends={fixedTrends(items,scopes[scope])}/>
     <div className="grid gap-5 md:grid-cols-2">
-      <Breakdown title={m+"月の勘定区分別支出"} rows={categories} total={expense}/>
+      <Breakdown title={m+"月の勘定区分別支出"} rows={categories} parts={byCategory} total={expense}/>
       <Breakdown title={m+"月の用途別支出"} rows={purposes} total={expense}/>
     </div>
   </main></>;
