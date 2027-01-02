@@ -1,0 +1,18 @@
+import type { Transaction } from "./csv";
+
+export type Cost = Pick<Transaction,"name"|"scope"|"category"|"purpose"> & {id:string};
+export type Saved = Transaction & {fixed_id?:string|null; fixed_month?:string|null};
+export const slot=(t:Transaction,id:string)=>t.entry_date.slice(0,7)+":"+id;
+
+export function prepareFixed(rows:Transaction[],saved:Saved[]){
+  const occupied=new Map<string,number>();
+  for(const t of saved) if(t.fixed_id) occupied.set(slot(t,t.fixed_id),t.amount);
+  const ids=rows.map(()=>"");
+  const omit=new Set(rows.flatMap((t,i)=>t.note.includes("未確定")?[i]:[]));
+  return {ids,occupied,omit};
+}
+
+export function asFixed(t:Transaction,c:Cost):Saved {
+  return {...t,name:c.name,scope:c.scope,category:c.category,purpose:c.purpose,
+    fixed_id:c.id,fixed_month:t.entry_date.slice(0,7)+"-01",note:t.note+" ／ "+t.name};
+}
