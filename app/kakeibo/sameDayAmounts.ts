@@ -1,17 +1,23 @@
 import type {Transaction} from "./csv";
 
-export type MatchGroup={key:string; indexes:number[]; saved:Transaction[]};
+export type SavedMatch={rows:Transaction[];exact:boolean};
 
-export function sameDayAmounts(fresh:Transaction[],saved:Transaction[]){
-  const groups=new Map<string,MatchGroup>();
-  const keyOf=(t:Transaction)=>t.entry_date+"/"+t.amount;
-  fresh.forEach((row,i)=>{
-    const key=keyOf(row);
-    const group=groups.get(key)??{key,indexes:[],saved:[]};
-    group.indexes.push(i);
-    groups.set(key,group);
+export function sameDayAmounts(rows:Transaction[],saved:Transaction[],identity:(t:Transaction)=>string){
+  const amounts=new Map<string,Transaction[]>(),ids=new Map<string,Transaction>();
+  const key=(t:Transaction)=>t.entry_date+"/"+t.amount;
+  for(const row of saved){
+    const k=key(row);
+    const group=amounts.get(k)??[];
+    group.push(row);
+    amounts.set(k,group);
+    const id=identity(row);
+    if(id)ids.set(id,row);
+  }
+  const matches=new Map<number,SavedMatch>();
+  rows.forEach((row,i)=>{
+    const exact=ids.get(identity(row));
+    const group=amounts.get(key(row))??[];
+    if(exact||group.length)matches.set(i,{exact:!!exact,rows:exact?[exact,...group.filter(t=>t!==exact)]:group});
   });
-  for(const row of saved)groups.get(keyOf(row))?.saved.push(row);
-  return [...groups.values()].filter(g=>g.saved.length||g.indexes.length>1)
-    .sort((a,b)=>Number(!!b.saved.length)-Number(!!a.saved.length)||a.key.localeCompare(b.key));
+  return matches;
 }
