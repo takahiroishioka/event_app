@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import CategoryField, {categoryOptions,useCategoryHistory} from "./CategoryField";
 import ShareMode from "./ShareMode";
 import { exampleMonth } from "./exampleMonth";
 import TaskSpaceLink from "./TaskSpaceLink";
@@ -45,6 +46,8 @@ export default function Ledger({ owner, today, initialFilter, seed }: { seed: st
   const [editing, setEditing] = useState("");
   const [storedRows, setRows] = useState<Entry[] | null>(null);
   const rows = seed ? exampleMonth(month, seed) : storedRows;
+  const history=useCategoryHistory(owner,!seed);
+  const choices=categoryOptions([...history,...custom.items.map(t=>t.category),...(rows??[]).map(t=>t.category)]);
   const scopeKey = filter === "経費" ? "business" : filter === "家計" ? "home" : "all";
   const query = "?month=" + month + "&scope=" + scopeKey;
   const [revision, refresh] = useState(0);
@@ -264,7 +267,7 @@ export default function Ledger({ owner, today, initialFilter, seed }: { seed: st
       </div>
     </section>
     {!seed && <div className="flex flex-wrap items-center gap-2">
-    <Import owner={owner} disabled={busy || !!editing} setImporting={setImporting} done={value => {
+    <Import choices={choices} owner={owner} disabled={busy || !!editing} setImporting={setImporting} done={value => {
       setDayIndex(null); setMonth(value); setDraft({ ...draft, day: "" }); setMessage(""); reload();
     }} />
     {rows && <Filters owner={owner} rows={rows} active={active} choose={choose}/>}
@@ -288,12 +291,13 @@ export default function Ledger({ owner, today, initialFilter, seed }: { seed: st
       <form ref={form} className={panel + " scroll-mt-24"} onSubmit={e => { e.preventDefault(); void save(); }}
         onKeyDown={e => {
           if (e.target instanceof HTMLInputElement && e.target.type === "date") return;
+          if(e.target instanceof HTMLSelectElement && e.target.hasAttribute("data-category-picker"))return;
           if (e.key !== "Enter" || e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
           if (e.repeat) { e.preventDefault(); return; }
           if (!(e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement)) return;
           e.preventDefault();
           const fields = Array.from(e.currentTarget.querySelectorAll<HTMLElement>(
-            'input:enabled:not([type=date]), select:enabled, button[type="submit"]:enabled'
+            'input:enabled:not([type=date]), select:enabled:not([data-category-picker]), button[type="submit"]:enabled'
           ));
           const index = fields.indexOf(e.target);
           if (index >= 0) fields[index + (e.shiftKey ? -1 : 1)]?.focus();
@@ -329,8 +333,7 @@ export default function Ledger({ owner, today, initialFilter, seed }: { seed: st
               className={"flex-1 rounded-xl border py-2 " + (draft.scope === scope ? tone(scope) + " ring-2 ring-current" : "border-slate-200 text-slate-500")}>{scope}</button>)}</div>
           <label className="col-span-2">名称<input required maxLength={150} className={field} {...bind("name")}/></label>
           <label className="col-span-2">税込金額（円）<input type="number" inputMode="numeric" required min={1} max={999999999} className={field} {...bind("amount")}/></label>
-          <label>勘定区分<input required list="categories" maxLength={60} className={field} {...bind("category")}/></label>
-          <datalist id="categories">{["食費","車関係","交通費","日用品","給与"].map(v => <option key={v} value={v}/>)}</datalist>
+          <div>勘定区分<CategoryField aria-label="勘定区分" required options={choices} className={field} {...bind("category")}/></div>
           {draft.kind === "支出" && <label>用途区分<input required list="purposes" maxLength={60} className={field} {...bind("purpose")}/></label>}
           <datalist id="purposes"><option value="消費"/><option value="浪費"/><option value="投資"/></datalist>
           <label className="col-span-2">備考（任意）<input maxLength={1000} className={field} {...bind("note")}/></label>
