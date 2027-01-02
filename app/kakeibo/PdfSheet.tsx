@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import CategoryField from "./CategoryField";
 import type { Transaction } from "./csv";
-import {slot, type Cost} from "./pdfFixed";
+import {payType,skipByDefault,slot, type Cost} from "./pdfFixed";
 
 type Column="name"|"note"|"category"|"scope"|"purpose";
 const titles={name:"件名",note:"メモ",category:"勘定区分",scope:"家計・経費",purpose:"用途"};
@@ -51,6 +51,7 @@ export default function PdfSheet({categories,newCost,rows,source,change,fixed,se
   const visible=matches??rows.map((_,i)=>i);
   const costAt=(i:number)=>costs.find(c=>c.id===fixed[i]);
   const checked=(i:number)=>!omit.has(i)&&!unavailable.has(i);
+  const pay=!!payType(source[0]);
   const pending=(i:number)=>source[i].note.includes("未確定");
   function editable(i:number,key:Column){
     return key==="name" || key==="note" || (!costAt(i) && (key!=="purpose" || rows[i].kind==="支出"));
@@ -63,7 +64,7 @@ export default function PdfSheet({categories,newCost,rows,source,change,fixed,se
   }
   function selectVisible(on:boolean){
     const next=new Set(omit);
-    for(const i of visible) if(!on)next.add(i);else if(!pending(i)&&!unavailable.has(i))next.delete(i);
+    for(const i of visible) if(!on)next.add(i);else if(!skipByDefault(source[i])&&!unavailable.has(i))next.delete(i);
     exclude(next);
   }
   async function download(){
@@ -73,7 +74,7 @@ export default function PdfSheet({categories,newCost,rows,source,change,fixed,se
       const sheet=utils.aoa_to_sheet([["取込","取引日","元の件名","件名","区分","金額（円）","家計・経費","勘定区分","用途","メモ","固定費","状態"],
         ...visible.map(i=>{
           const t=rows[i],c=costAt(i);
-          return [checked(i)?"○":"",t.entry_date,source[i].name,t.name,t.kind,t.amount,c?.scope??t.scope,c?.category??t.category,c?.purpose??t.purpose,t.note,c?.name??"",unavailable.has(i)?"固定費重複":pending(i)?"未確定":"確定"];
+          return [checked(i)?"○":"",t.entry_date,source[i].name,t.name,t.kind,t.amount,c?.scope??t.scope,c?.category??t.category,c?.purpose??t.purpose,t.note,c?.name??"",unavailable.has(i)?"固定費重複":payType(source[i])??(pending(i)?"未確定":"確定")];
         })]);
       sheet["!cols"]=[6,14,30,30,9,14,13,16,10,36,22,14].map(wch=>({wch}));
       sheet["!autofilter"]={ref:sheet["!ref"]!};
@@ -89,7 +90,7 @@ export default function PdfSheet({categories,newCost,rows,source,change,fixed,se
       <input type="search" aria-label="件名で絞り込み" placeholder="件名・元の件名で絞り込み" className="w-64 max-w-full rounded-lg border border-slate-300 p-2"
         value={query} onChange={e=>{const value=e.target.value;search(value);focus(null);setMatches(normal(value)?rows.map((_,i)=>i).filter(i=>[source[i].name,rows[i].name].some(n=>normal(n).includes(normal(value)))):null)}}/>
       <span>{visible.length}件表示 ／ うち{count}件選択</span>
-      <button type="button" className={btn} onClick={()=>selectVisible(true)}>表示中の確定分を選択</button>
+      <button type="button" className={btn} onClick={()=>selectVisible(true)}>{pay?"表示中の支払い・送受金を選択":"表示中の確定分を選択"}</button>
       <button type="button" className={btn} onClick={()=>selectVisible(false)}>表示分を解除</button>
       <button type="button" className={btn} disabled={!visible.length} onClick={download}>表示分をExcel出力</button>
     </div>
@@ -102,7 +103,7 @@ export default function PdfSheet({categories,newCost,rows,source,change,fixed,se
     {error&&<p role="alert">{error}</p>}
     {query&&<p className="text-amber-800">登録対象には非表示の選択済み明細も含みます。フィルは表示中の選択行だけに反映します。</p>}
     <div ref={viewport} className="max-h-[58vh] overflow-auto rounded-lg border border-slate-300">
-      <table className="w-full border-separate border-spacing-0 whitespace-nowrap text-left text-sm" aria-label="PDF明細の編集">
+      <table className="w-full border-separate border-spacing-0 whitespace-nowrap text-left text-sm" aria-label={pay?"PayPay明細の編集":"PDF明細の編集"}>
         <thead className="sticky top-0 z-10 bg-slate-800 text-white"><tr>
           {["取込","取引日","件名","金額（円）","メモ","家計・経費","勘定区分","用途","固定費"].map(h=><th className="px-2 py-2" key={h}>{h}</th>)}
         </tr></thead>
@@ -167,9 +168,9 @@ export default function PdfSheet({categories,newCost,rows,source,change,fixed,se
           return <tr key={i} data-pos={pos} data-conflict={unavailable.has(i)} className={checked(i)?"even:bg-slate-50":"bg-amber-50"}>
             <td className="border-b border-slate-200 px-2 text-center"><input aria-label={"取込 "+(i+1)} className="size-4" type="checkbox" disabled={unavailable.has(i)} checked={checked(i)}
               onChange={e=>{const next=new Set(omit);if(e.target.checked)next.delete(i);else next.add(i);exclude(next)}}/></td>
-            <td className="border-b border-slate-200 px-2">{t.entry_date}{pending(i)&&<b className="ml-1 text-amber-800">未確定</b>}</td>
+            <td className="border-b border-slate-200 px-2">{t.entry_date}{pay&&<small className="ml-2 text-slate-600">{payType(source[i])}</small>}{pending(i)&&<b className="ml-1 text-amber-800">未確定</b>}</td>
             {cell("name","w-64")}
-            <td className="border-b border-slate-200 px-2 text-right font-medium tabular-nums">{t.kind==="収入"?"返金 ":""}{t.amount.toLocaleString("ja-JP")}</td>
+            <td className="border-b border-slate-200 px-2 text-right font-medium tabular-nums">{t.kind==="収入"?(pay?"入金 ":"返金 "):""}{t.amount.toLocaleString("ja-JP")}</td>
             {cell("note","w-56")}{cell("scope","w-24",["家計","経費"])}{cell("category","w-32")}{cell("purpose","w-24",["消費","浪費","投資"])}
             <td className="border-b border-slate-200 px-2">
               <select className="max-w-56 py-2" aria-label={source[i].name+"の固定費"} value={fixed[i]} onChange={e=>{setFixed(fixed.map((old,j)=>j===i?e.target.value:old));focus(null)}}>
