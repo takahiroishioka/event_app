@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type Dispatch, type SetStateAction } from "react";
+import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import type { Transaction } from "./csv";
 import {slot, type Cost} from "./pdfFixed";
 
@@ -18,6 +18,31 @@ export default function PdfSheet({rows,source,change,fixed,setFixed,costs,unavai
   const [query,search]=useState("");
   const [active,focus]=useState<{i:number;key:Column}|null>(null);
   const [drag,track]=useState<{from:number;to:number;key:Column}|null>(null);
+  const viewport=useRef<HTMLDivElement>(null);
+  const pointer=useRef<{id:number;start:number;y:number;to:number;timer?:number}|null>(null);
+  function stopScroll(){
+    window.clearInterval(pointer.current?.timer);
+    pointer.current=null;
+  }
+  useEffect(()=>stopScroll,[]);
+  function targetRow(scroll:boolean){
+    const box=viewport.current, point=pointer.current;
+    if(!box || !point)return;
+    const rect=box.getBoundingClientRect();
+    const top=Math.max(0,box.querySelector("thead")!.getBoundingClientRect().bottom)+1;
+    const bottom=Math.min(window.innerHeight,rect.top+box.clientTop+box.clientHeight)-2;
+    if(bottom<=top)return;
+    const edge=Math.min(44,(bottom-top)/3);
+    const distance=point.y>bottom-edge?point.y-bottom+edge:Math.min(0,point.y-top-edge);
+    if(scroll && distance)box.scrollTop+=Math.sign(distance)*Math.min(24,Math.ceil(Math.abs(distance)/2));
+    const x=(Math.max(rect.left,0)+Math.min(rect.right,window.innerWidth))/2;
+    const row=document.elementFromPoint(x,Math.max(top,Math.min(bottom,point.y)))?.closest("tr[data-pos]");
+    if(!row || !box.contains(row))return;
+    const to=Number(row.getAttribute("data-pos"));
+    if(to===point.to)return;
+    point.to=to;
+    track(current=>current && {...current,to});
+  }
   const [undo,remember]=useState<Transaction[]|null>(null);
   const [error,tell]=useState("");
   const [matches,setMatches]=useState<number[]|null>(null);
@@ -74,7 +99,7 @@ export default function PdfSheet({rows,source,change,fixed,setFixed,costs,unavai
     </div>
     {error&&<p role="alert">{error}</p>}
     {query&&<p className="text-amber-800">登録対象には非表示の選択済み明細も含みます。フィルは表示中の選択行だけに反映します。</p>}
-    <div className="max-h-[58vh] overflow-auto rounded-lg border border-slate-300">
+    <div ref={viewport} className="max-h-[58vh] overflow-auto rounded-lg border border-slate-300">
       <table className="w-full border-separate border-spacing-0 whitespace-nowrap text-left text-sm" aria-label="PDF明細の編集">
         <thead className="sticky top-0 z-10 bg-slate-800 text-white"><tr>
           {["取込","取引日","件名","金額（円）","メモ","家計・経費","勘定区分","用途","固定費"].map(h=><th className="px-2 py-2" key={h}>{h}</th>)}
@@ -105,14 +130,34 @@ export default function PdfSheet({rows,source,change,fixed,setFixed,costs,unavai
                 <input {...props} maxLength={key==="note"?780:key==="name"?150:60} list={key==="category"?"categories":undefined}
                   title={key==="name"?"元の件名　"+source[i].name:undefined}/>}
               <span className="absolute right-0 bottom-0 grid size-4 touch-none cursor-crosshair place-items-end" title="上下にドラッグしてフィル"
-                onPointerDown={e=>{if(e.button!==0)return;e.preventDefault();e.currentTarget.setPointerCapture(e.pointerId);track({from:pos,to:pos,key});focus({i,key})}}
-                onPointerMove={e=>{
-                  if(!drag||!e.currentTarget.hasPointerCapture(e.pointerId))return;
-                  const tr=document.elementFromPoint(e.clientX,e.clientY)?.closest("tr");
-                  if(tr?.parentElement===e.currentTarget.closest("tbody")&&tr?.dataset.pos)track({...drag,to:Number(tr.dataset.pos)});
+                onPointerDown={e=>{
+                  if(e.button!==0||!e.isPrimary||pointer.current)return;
+                  e.preventDefault();
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                  pointer.current={id:e.pointerId,start:e.clientY,y:e.clientY,to:pos};
+                  track({from:pos,to:pos,key});
+                  focus({i,key});
                 }}
-                onPointerUp={()=>{if(drag)fill(i,key,visible.slice(Math.min(pos,drag.to),Math.max(pos,drag.to)+1));track(null)}}
-                onLostPointerCapture={()=>track(null)}>
+                onPointerMove={e=>{
+                  const point=pointer.current;
+                  if(!point||point.id!==e.pointerId)return;
+                  point.y=e.clientY;
+                  if(point.timer===undefined){
+                    if(Math.abs(point.start-point.y)<3)return;
+                    point.timer=window.setInterval(()=>targetRow(true),32);
+                  }
+                  targetRow(false);
+                }}
+                onPointerUp={e=>{
+                  const point=pointer.current;
+                  if(!point||point.id!==e.pointerId)return;
+                  if(point.timer!==undefined){point.y=e.clientY;targetRow(false)}
+                  const to=point.to;
+                  stopScroll();
+                  fill(i,key,visible.slice(Math.min(pos,to),Math.max(pos,to)+1));
+                  track(null);
+                }}
+                onLostPointerCapture={e=>{if(pointer.current?.id===e.pointerId){stopScroll();track(null)}}}>
                 <span className="size-2 bg-blue-600"/>
               </span>
             </td>;
