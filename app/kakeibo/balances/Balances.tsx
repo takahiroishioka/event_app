@@ -94,7 +94,7 @@ export default function Balances({owner,initial}:{owner:string;initial:string}){
           tell(labels[bank]+"の明細を"+entries.length+"件登録しました。");
         }}/>
         <button className={btn} onClick={()=>open()}>全明細</button>
-        <p className="text-xs text-slate-600">銀行明細の集計対象のみで計算します。ソニー銀行は口座CSVで入出金を確認できます。振替は各銀行の明細に従い、家計簿の収支には影響しません。差額は計算残高 − 銀行残高です。</p>
+        <p className="text-xs text-slate-600">銀行明細の集計対象のみで計算します。ソニー銀行は口座CSVで入出金を確認できます。振替は各銀行の明細に従い、家計簿の収支には影響しません。</p>
       </div>
       <div className="min-h-56 flex-1 overflow-auto rounded-xl border border-slate-200 bg-white">
         <table className="w-full min-w-[830px] border-separate border-spacing-0 text-right text-sm tabular-nums">
@@ -110,7 +110,6 @@ export default function Balances({owner,initial}:{owner:string;initial:string}){
                 <button className="w-full px-3 py-2 text-right hover:bg-blue-100" onClick={()=>open(day.date,a)}>
                   <b>{yen(cell.balance)}</b>
                   {cell.reported!==null&&<small className="block">銀行 {yen(cell.reported)}</small>}
-                  {cell.reported!==null&&cell.balance!==null&&cell.balance!==cell.reported&&<small className="block text-red-700">差額 {yen(cell.balance-cell.reported)}</small>}
                   {(cell.income>0||cell.expense>0)&&<small className="block">
                     {cell.income>0&&<span className="text-teal-700">＋{yen(cell.income)} </span>}
                     {cell.expense>0&&<span className="text-red-700">−{yen(cell.expense)}</span>}
