@@ -4,11 +4,21 @@ export type Cost = Pick<Transaction,"name"|"scope"|"category"|"purpose"> & {id:s
 export type Saved = Transaction & {fixed_id?:string|null; fixed_month?:string|null};
 export const slot=(t:Transaction,id:string)=>t.entry_date.slice(0,7)+":"+id;
 
+export function payType(row:Transaction){
+  return row.note.match(/^PayPay 取引番号:[\w-]+ (.+)$/)?.[1];
+}
+export function skipByDefault(row:Transaction){
+  const type=payType(row);
+  if(!type)return row.note.includes("未確定");
+  if(row.kind==="収入")return type!=="受け取った金額";
+  return type!=="支払い" && type!=="送った金額";
+}
+
 export function prepareFixed(rows:Transaction[],saved:Saved[]){
   const occupied=new Map<string,number>();
   for(const t of saved) if(t.fixed_id) occupied.set(slot(t,t.fixed_id),t.amount);
   const ids=rows.map(()=>"");
-  const omit=new Set(rows.flatMap((t,i)=>t.note.includes("未確定")?[i]:[]));
+  const omit=new Set(rows.flatMap((t,i)=>skipByDefault(t)?[i]:[]));
   return {ids,occupied,omit};
 }
 
