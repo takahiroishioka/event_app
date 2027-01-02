@@ -131,7 +131,7 @@ export default function Import({ choices=[], owner, disabled, done, setImporting
           <div className="max-h-44 overflow-auto">{preview.duplicates.map((t,i) => <p key={i}>{t.entry_date}　{t.scope}　{t.name}　{t.amount}円</p>)}</div>
           {!preview.format && <label><input type="checkbox" checked={include} disabled={busy} onChange={e=>toggle(e.target.checked)}/> 一致した明細も追加する（二重登録に注意）</label>}</details>}
         {preview.format && !!preview.fresh.length && <fieldset disabled={busy} className="min-w-0 space-y-2">
-          {preview.format==="paypay"?<p>PayPayの支払いのみ初期選択しています。チャージ・ポイント付与・送受金などは必要な行だけ選択してください。</p>:
+          {preview.format==="paypay"?<p>支払いと送金は支出、受け取りは収入として初期選択しています。チャージ・ポイント付与は必要な行だけ選択してください。</p>:
           <p>取引日と円建てのご利用金額を使用します。未確定 {preview.source!.filter(t=>t.note.includes("未確定")).length}件は初期選択から除外。返品・取消は返金収入として扱います。</p>}
           <p>固定費に振り分ける場合は、各行の「通常明細」から項目を選択してください。同じ固定費は月に1件までです。</p>
           {unavailable.size>0 && <p className="rounded-lg bg-amber-50 p-3 text-amber-900" role="alert">

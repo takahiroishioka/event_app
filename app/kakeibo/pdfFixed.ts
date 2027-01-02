@@ -9,7 +9,9 @@ export function payType(row:Transaction){
 }
 export function skipByDefault(row:Transaction){
   const type=payType(row);
-  return type ? type!=="支払い" || row.kind!=="支出" : row.note.includes("未確定");
+  if(!type)return row.note.includes("未確定");
+  if(row.kind==="収入")return type!=="受け取った金額";
+  return type!=="支払い" && type!=="送った金額";
 }
 
 export function prepareFixed(rows:Transaction[],saved:Saved[]){

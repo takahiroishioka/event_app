@@ -90,7 +90,7 @@ export default function PdfSheet({categories,newCost,rows,source,change,fixed,se
       <input type="search" aria-label="件名で絞り込み" placeholder="件名・元の件名で絞り込み" className="w-64 max-w-full rounded-lg border border-slate-300 p-2"
         value={query} onChange={e=>{const value=e.target.value;search(value);focus(null);setMatches(normal(value)?rows.map((_,i)=>i).filter(i=>[source[i].name,rows[i].name].some(n=>normal(n).includes(normal(value)))):null)}}/>
       <span>{visible.length}件表示 ／ うち{count}件選択</span>
-      <button type="button" className={btn} onClick={()=>selectVisible(true)}>{pay?"表示中の支払いを選択":"表示中の確定分を選択"}</button>
+      <button type="button" className={btn} onClick={()=>selectVisible(true)}>{pay?"表示中の支払い・送受金を選択":"表示中の確定分を選択"}</button>
       <button type="button" className={btn} onClick={()=>selectVisible(false)}>表示分を解除</button>
       <button type="button" className={btn} disabled={!visible.length} onClick={download}>表示分をExcel出力</button>
     </div>
