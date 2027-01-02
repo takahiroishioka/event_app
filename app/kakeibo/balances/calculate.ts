@@ -36,9 +36,42 @@ export function dailyBalances(month:string,opening:Opening,rows:Entry[]){
 }
 
 export function isDebit(r:Entry){return r.source==="debit"||r.source==="pdf"}
-export function combineStatements(saved:Entry[],incoming:Entry[],debit:boolean){
-  return [...saved.filter(r=>r.bank===incoming[0]?.bank&&isDebit(r)!==debit),
-    ...incoming.map((r):Entry=>({...r,source:debit?(r.bank==="sony"?"pdf":"debit"):"bank"}))].sort((a,b)=>a.entry_date.localeCompare(b.entry_date));
+
+export function mergeStatements(saved:Entry[],incoming:Entry[],debit:boolean){
+  // 同じ店で同額の買い物が複数回あっても、既存の件数分だけ照合する。
+  const key=(r:Entry)=>JSON.stringify([r.bank,r.entry_date,r.kind,r.amount,r.name.normalize("NFKC").trim()]);
+  const groups=new Map<string,Entry[]>();
+  const previous=saved.filter(r=>r.bank===incoming[0]?.bank&&isDebit(r)===debit);
+  for(const row of previous){
+    const id=key(row);
+    if(!groups.has(id))groups.set(id,[]);
+    groups.get(id)!.push(row);
+  }
+  const matched=new Set<Entry>();
+  const added=new Set<Entry>();
+  const updates=new Map<Entry,Entry>();
+  const imported=incoming.map((row):Entry=>{
+    const old=groups.get(key(row))?.shift();
+    const item:Entry={...old,...row,source:debit?(row.bank==="sony"?"pdf":"debit"):"bank"};
+    if(old){
+      matched.add(old);
+      item.reported=row.reported??old.reported;
+      if(old.excluded!==undefined)item.excluded=old.excluded;
+      updates.set(old,item);
+    }else added.add(item);
+    return item;
+  });
+  const retained=previous.filter(r=>!matched.has(r));
+  // 追加のない古いファイルを再読込しても、同日の最終残高を巻き戻さない。
+  const changedDays=new Set(Array.from(added,r=>r.entry_date));
+  const active=[
+    ...previous.filter(r=>!changedDays.has(r.entry_date)).map(r=>updates.get(r)??r),
+    ...retained.filter(r=>changedDays.has(r.entry_date)),
+    ...imported.filter(r=>changedDays.has(r.entry_date)),
+  ];
+  const entries=[...saved.filter(r=>r.bank!==incoming[0]?.bank||isDebit(r)!==debit),...active]
+    .sort((a,b)=>a.entry_date.localeCompare(b.entry_date));
+  return {entries,added:added.size,matched:matched.size,retained:retained.length};
 }
 export function matchKey(r:Entry){return [r.entry_date,r.kind,r.amount].join("/")}
 export function overlaps(entries:Entry[]){
