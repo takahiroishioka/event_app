@@ -5,7 +5,7 @@ import ShareMode from "./ShareMode";
 import { exampleMonth } from "./exampleMonth";
 import TaskSpaceLink from "./TaskSpaceLink";
 import SpendingCharts from "./SpendingCharts";
-import { ChartColumn, ChevronDown, Bus, CarFront, ChevronLeft, ChevronRight, Fuel, Pencil, Store, Trash2 } from "lucide-react";
+import { CalendarDays, ChartColumn, ChevronDown, Bus, CarFront, ChevronLeft, ChevronRight, Fuel, Pencil, Store, Trash2 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import Link from "next/link";
 import Import from "./Import";
@@ -287,19 +287,42 @@ export default function Ledger({ owner, today, initialFilter, seed }: { seed: st
       </section>
       <form ref={form} className={panel + " scroll-mt-24"} onSubmit={e => { e.preventDefault(); void save(); }}
         onKeyDown={e => {
+          if (e.target instanceof HTMLInputElement && e.target.type === "date") return;
           if (e.key !== "Enter" || e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
           if (e.repeat) { e.preventDefault(); return; }
           if (!(e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement)) return;
           e.preventDefault();
           const fields = Array.from(e.currentTarget.querySelectorAll<HTMLElement>(
-            'input:enabled, select:enabled, button[type="submit"]:enabled'
+            'input:enabled:not([type=date]), select:enabled, button[type="submit"]:enabled'
           ));
           const index = fields.indexOf(e.target);
           if (index >= 0) fields[index + (e.shiftKey ? -1 : 1)]?.focus();
         }}>
         <h2 className="mb-4 text-xl font-bold">{editing ? "明細を編集" : "収支を記録"}</h2>
         <fieldset disabled={busy || importing} className="grid min-w-0 grid-cols-2 gap-4 text-sm font-bold lg:gap-3">
-          <label>{year}年{m}月の日付<input ref={dayInput} required type="number" inputMode="numeric" placeholder="日" min={1} max={days} className={field} {...bind("day")}/></label>
+          <div>
+            <label htmlFor="ledger-day">{year}年{m}月の日付</label>
+            <div className="relative">
+              <input id="ledger-day" ref={dayInput} required type="number" inputMode="numeric" placeholder="日" min={1} max={days}
+                className={field + " pr-11"} {...bind("day")}
+                onKeyDown={e => {
+                  if (e.key === "Enter" && !e.shiftKey && !e.currentTarget.checkValidity()) {
+                    e.preventDefault(); e.stopPropagation(); e.currentTarget.reportValidity(); e.currentTarget.select();
+                  }
+                }}/>
+              <label className="absolute inset-y-0 right-0 grid w-11 place-items-center rounded-xl text-blue-700 focus-within:ring-2">
+                <CalendarDays size={20} aria-hidden="true"/>
+                <input type="date" aria-label="カレンダーから日付を選択" min={month+"-01"} max={month+"-"+days}
+                  className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                  value={Number(draft.day)>=1 && Number(draft.day)<=days && Number.isInteger(Number(draft.day)) ? month+"-"+String(Number(draft.day)).padStart(2,"0") : ""}
+                  onClick={e=>{try { e.currentTarget.showPicker?.(); } catch { /* Native input remains available. */ }}}
+                  onChange={e=>{
+                    if (!e.currentTarget.validity.valid || !e.target.value.startsWith(month+"-")) return;
+                    setDraft({...draft,day:String(Number(e.target.value.slice(-2)))});
+                  }}/>
+              </label>
+            </div>
+          </div>
           <label>区分<select className={field} {...bind("kind")}><option>支出</option><option>収入</option></select></label>
           <div className="col-span-2 flex gap-2">{["家計","経費"].map(scope =>
             <button type="button" key={scope} aria-pressed={draft.scope === scope} onClick={() => setDraft({...draft,scope})}
