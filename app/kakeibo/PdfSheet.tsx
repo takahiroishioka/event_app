@@ -55,6 +55,7 @@ export default function PdfSheet({ledgerCsv,savedMatches,categories,newCost,rows
   const locked=(i:number)=>!ledgerCsv && !!savedMatches.get(i)?.exact;
   const costAt=(i:number)=>costs.find(c=>c.id===fixed[i]);
   const checked=(i:number)=>!omit.has(i)&&!unavailable.has(i);
+  const rakuten=!ledgerCsv&&source[0]?.note.startsWith("楽天銀行 ");
   const pay=!ledgerCsv&&!!payType(source[0]);
   const pending=(i:number)=>!ledgerCsv&&source[i].note.includes("未確定");
   function editable(i:number,key:Column){
@@ -106,10 +107,10 @@ export default function PdfSheet({ledgerCsv,savedMatches,categories,newCost,rows
       <span className="text-xs text-slate-600">セル右下の■を上下にドラッグして範囲指定。Enterで下へ移動。</span>
     </div>
     {error&&<p role="alert">{error}</p>}
-    {!!savedMatches.size&&<p className="text-amber-900">登録済みと同日・同額の行は初期選択から除外しています。別の取引なら個別にチェックしてください。{!ledgerCsv&&"取引番号・承認番号が一致する登録済みの行は再取込できません。"}</p>}
+    {!!savedMatches.size&&<p className="text-amber-900">登録済みと同日・同額の行は初期選択から除外しています。別の取引なら個別にチェックしてください。{!ledgerCsv&&!rakuten&&"取引番号・承認番号が一致する登録済みの行は再取込できません。"}</p>}
     {(query||onlyMatches)&&<p className="text-amber-800">登録対象には非表示の選択済み明細も含みます。フィルは表示中の選択行だけに反映します。</p>}
     <div ref={viewport} className="max-h-[58vh] overflow-auto rounded-lg border border-slate-300">
-      <table className="w-full border-separate border-spacing-0 whitespace-nowrap text-left text-sm" aria-label={ledgerCsv?"家計簿明細の編集":pay?"PayPay明細の編集":"PDF明細の編集"}>
+      <table className="w-full border-separate border-spacing-0 whitespace-nowrap text-left text-sm" aria-label={ledgerCsv?"家計簿明細の編集":rakuten?"楽天銀行明細の編集":pay?"PayPay明細の編集":"PDF明細の編集"}>
         <thead className="sticky top-0 z-10 bg-slate-800 text-white"><tr>
           {["取込","取引日","件名","金額（円）",...(savedMatches.size?["登録済み明細"]:[]),"メモ","家計・経費","勘定区分","用途",...(ledgerCsv?[]:["固定費"])].map(h=><th className="px-2 py-2" key={h}>{h}</th>)}
         </tr></thead>
@@ -174,9 +175,9 @@ export default function PdfSheet({ledgerCsv,savedMatches,categories,newCost,rows
           return <tr key={i} data-pos={pos} data-conflict={unavailable.has(i)} className={checked(i)?"even:bg-slate-50":"bg-amber-50"}>
             <td className="border-b border-slate-200 px-2 text-center"><input aria-label={"取込 "+(i+1)} className="size-4" type="checkbox" disabled={locked(i)||unavailable.has(i)} checked={checked(i)}
               onChange={e=>{const next=new Set(omit);if(e.target.checked)next.delete(i);else next.add(i);exclude(next)}}/></td>
-            <td className="border-b border-slate-200 px-2">{t.entry_date}{pay&&<small className="ml-2 text-slate-600">{payType(source[i])}</small>}{pending(i)&&<b className="ml-1 text-amber-800">未確定</b>}</td>
+            <td className="border-b border-slate-200 px-2">{t.entry_date}{rakuten&&<small className="block text-amber-900">{source[i].note.slice(5)}</small>}{pay&&<small className="ml-2 text-slate-600">{payType(source[i])}</small>}{pending(i)&&<b className="ml-1 text-amber-800">未確定</b>}</td>
             {cell("name","w-64")}
-            <td className="border-b border-slate-200 px-2 text-right font-medium tabular-nums">{t.kind==="収入"?(pay||ledgerCsv?"入金 ":"返金 "):""}{t.amount.toLocaleString("ja-JP")}</td>
+            <td className="border-b border-slate-200 px-2 text-right font-medium tabular-nums">{t.kind==="収入"?(rakuten||pay||ledgerCsv?"入金 ":"返金 "):""}{t.amount.toLocaleString("ja-JP")}</td>
             {!!savedMatches.size&&<AmountReview match={savedMatches.get(i)}/>}
             {cell("note","w-56")}{cell("scope","w-24",["家計","経費"])}{cell("category","w-32")}{cell("purpose","w-24",["消費","浪費","投資"])}
             {!ledgerCsv&&<td className="border-b border-slate-200 px-2">
