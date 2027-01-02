@@ -1,5 +1,6 @@
 "use client";
 
+import NewFixedCost from "./NewFixedCost";
 import PdfSheet from "./PdfSheet";
 import { useState } from "react";
 import { createClient } from "@/lib/supabase/client";
@@ -16,6 +17,7 @@ export default function Import({ owner, disabled, done, setImporting }: { owner:
   const [busy, lock] = useState(false);
   const [include, toggle] = useState(false);
   const [omit,exclude] = useState<Set<number>>(new Set());
+  const [adding,setAdding]=useState<number|null>(null);
   const [costs,setCosts]=useState<Cost[]>([]);
   const [fixed,setFixed]=useState<string[]>([]);
   const [occupied,setOccupied]=useState(new Map<string,number>());
@@ -132,7 +134,13 @@ export default function Import({ owner, disabled, done, setImporting }: { owner:
             <button type="button" className="ml-2 underline" onClick={e=>e.currentTarget.closest("fieldset")?.querySelector("[data-conflict=true]")?.scrollIntoView({block:"center"})}>該当行を見る</button>
           </p>}
           <strong>{selected.length}件選択中（固定費 {pdfRows.filter(t=>t.fixed_id).length}件）</strong>
-          <PdfSheet rows={preview.fresh} source={preview.source!} change={fresh=>show({...preview,fresh})}
+          {adding!==null&&<NewFixedCost row={preview.fresh[adding]} owner={owner} costs={costs}
+            close={()=>setAdding(null)} created={cost=>{
+              setCosts(old=>[...old,cost].sort((a,b)=>a.name.localeCompare(b.name,"ja")));
+              setFixed(old=>old.map((id,i)=>i===adding?cost.id:id));
+              setAdding(null);
+            }}/>}
+          <PdfSheet newCost={setAdding} rows={preview.fresh} source={preview.source!} change={fresh=>show({...preview,fresh})}
             fixed={fixed} setFixed={setFixed} costs={costs} unavailable={unavailable} occupied={occupied} omit={omit} exclude={exclude}/>
         </fieldset>}
         {!!selected.length && <>
