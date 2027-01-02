@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import AmountReview from "./AmountReview";
+import type {SavedMatch} from "./sameDayAmounts";
 import CategoryField from "./CategoryField";
 import type { Transaction } from "./csv";
 import {payType,skipByDefault,slot, type Cost} from "./pdfFixed";
@@ -10,13 +12,13 @@ const titles={name:"件名",note:"メモ",category:"勘定区分",scope:"家計�
 const normal=(value:string)=>value.normalize("NFKC").toLowerCase().trim();
 const btn="rounded-lg border border-slate-300 bg-white px-3 py-2 font-medium disabled:opacity-40";
 type Props={
-  categories:string[];
+  savedMatches:Map<number,SavedMatch>; ledgerCsv:boolean; categories:string[];
   newCost:(index:number)=>void; rows:Transaction[]; source:Transaction[]; change:(rows:Transaction[])=>void;
   fixed:string[]; setFixed:(v:string[])=>void; costs:Cost[]; unavailable:Set<number>;
   occupied:Map<string,number>; omit:Set<number>; exclude:Dispatch<SetStateAction<Set<number>>>;
 };
 
-export default function PdfSheet({categories,newCost,rows,source,change,fixed,setFixed,costs,unavailable,occupied,omit,exclude}:Props){
+export default function PdfSheet({ledgerCsv,savedMatches,categories,newCost,rows,source,change,fixed,setFixed,costs,unavailable,occupied,omit,exclude}:Props){
   const [query,search]=useState("");
   const [active,focus]=useState<{i:number;key:Column}|null>(null);
   const [drag,track]=useState<{from:number;to:number;key:Column}|null>(null);
@@ -48,11 +50,13 @@ export default function PdfSheet({categories,newCost,rows,source,change,fixed,se
   const [undo,remember]=useState<Transaction[]|null>(null);
   const [error,tell]=useState("");
   const [matches,setMatches]=useState<number[]|null>(null);
-  const visible=matches??rows.map((_,i)=>i);
+  const [onlyMatches,filterSaved]=useState(false);
+  const visible=(matches??rows.map((_,i)=>i)).filter(i=>!onlyMatches||savedMatches.has(i));
+  const locked=(i:number)=>!ledgerCsv && !!savedMatches.get(i)?.exact;
   const costAt=(i:number)=>costs.find(c=>c.id===fixed[i]);
   const checked=(i:number)=>!omit.has(i)&&!unavailable.has(i);
-  const pay=!!payType(source[0]);
-  const pending=(i:number)=>source[i].note.includes("未確定");
+  const pay=!ledgerCsv&&!!payType(source[0]);
+  const pending=(i:number)=>!ledgerCsv&&source[i].note.includes("未確定");
   function editable(i:number,key:Column){
     return key==="name" || key==="note" || (!costAt(i) && (key!=="purpose" || rows[i].kind==="支出"));
   }
@@ -64,7 +68,7 @@ export default function PdfSheet({categories,newCost,rows,source,change,fixed,se
   }
   function selectVisible(on:boolean){
     const next=new Set(omit);
-    for(const i of visible) if(!on)next.add(i);else if(!skipByDefault(source[i])&&!unavailable.has(i))next.delete(i);
+    for(const i of visible) if(!on)next.add(i);else if(!savedMatches.has(i)&&(ledgerCsv||!skipByDefault(source[i]))&&!unavailable.has(i))next.delete(i);
     exclude(next);
   }
   async function download(){
@@ -89,6 +93,7 @@ export default function PdfSheet({categories,newCost,rows,source,change,fixed,se
     <div className="flex flex-wrap items-center gap-2">
       <input type="search" aria-label="件名で絞り込み" placeholder="件名・元の件名で絞り込み" className="w-64 max-w-full rounded-lg border border-slate-300 p-2"
         value={query} onChange={e=>{const value=e.target.value;search(value);focus(null);setMatches(normal(value)?rows.map((_,i)=>i).filter(i=>[source[i].name,rows[i].name].some(n=>normal(n).includes(normal(value)))):null)}}/>
+      {!!savedMatches.size&&<button type="button" aria-pressed={onlyMatches} className={btn+" aria-pressed:bg-amber-200"} onClick={()=>{filterSaved(!onlyMatches);focus(null)}}>登録済みと一致のみ（{savedMatches.size}件）</button>}
       <span>{visible.length}件表示 ／ うち{count}件選択</span>
       <button type="button" className={btn} onClick={()=>selectVisible(true)}>{pay?"表示中の支払い・送受金を選択":"表示中の確定分を選択"}</button>
       <button type="button" className={btn} onClick={()=>selectVisible(false)}>表示分を解除</button>
@@ -101,11 +106,12 @@ export default function PdfSheet({categories,newCost,rows,source,change,fixed,se
       <span className="text-xs text-slate-600">セル右下の■を上下にドラッグして範囲指定。Enterで下へ移動。</span>
     </div>
     {error&&<p role="alert">{error}</p>}
-    {query&&<p className="text-amber-800">登録対象には非表示の選択済み明細も含みます。フィルは表示中の選択行だけに反映します。</p>}
+    {!!savedMatches.size&&<p className="text-amber-900">登録済みと同日・同額の行は初期選択から除外しています。別の取引なら個別にチェックしてください。{!ledgerCsv&&"取引番号・承認番号が一致する登録済みの行は再取込できません。"}</p>}
+    {(query||onlyMatches)&&<p className="text-amber-800">登録対象には非表示の選択済み明細も含みます。フィルは表示中の選択行だけに反映します。</p>}
     <div ref={viewport} className="max-h-[58vh] overflow-auto rounded-lg border border-slate-300">
-      <table className="w-full border-separate border-spacing-0 whitespace-nowrap text-left text-sm" aria-label={pay?"PayPay明細の編集":"PDF明細の編集"}>
+      <table className="w-full border-separate border-spacing-0 whitespace-nowrap text-left text-sm" aria-label={ledgerCsv?"家計簿明細の編集":pay?"PayPay明細の編集":"PDF明細の編集"}>
         <thead className="sticky top-0 z-10 bg-slate-800 text-white"><tr>
-          {["取込","取引日","件名","金額（円）","メモ","家計・経費","勘定区分","用途","固定費"].map(h=><th className="px-2 py-2" key={h}>{h}</th>)}
+          {["取込","取引日","件名","金額（円）",...(savedMatches.size?["登録済み明細"]:[]),"メモ","家計・経費","勘定区分","用途",...(ledgerCsv?[]:["固定費"])].map(h=><th className="px-2 py-2" key={h}>{h}</th>)}
         </tr></thead>
         <tbody>{visible.map((i,pos)=>{
           const t=rows[i],c=costAt(i),amount=occupied.get(slot(t,fixed[i]));
@@ -130,7 +136,7 @@ export default function PdfSheet({categories,newCost,rows,source,change,fixed,se
             };
             return <td key={key} className={"relative border-r border-b border-slate-200 "+(highlight?"bg-blue-100":"")}>
               {key==="category"?<CategoryField {...props} options={categories}/>:options?<select {...props}>{options.map(v=><option key={v}>{v}</option>)}</select>:
-                <input {...props} maxLength={key==="note"?780:key==="name"?150:60}
+                <input {...props} maxLength={key==="note"?(ledgerCsv?1000:780):key==="name"?150:60}
                   title={key==="name"?"元の件名　"+source[i].name:undefined}/>}
               <span className="absolute right-0 bottom-0 grid size-4 touch-none cursor-crosshair place-items-end" title="上下にドラッグしてフィル"
                 onPointerDown={e=>{
@@ -166,13 +172,14 @@ export default function PdfSheet({categories,newCost,rows,source,change,fixed,se
             </td>;
           }
           return <tr key={i} data-pos={pos} data-conflict={unavailable.has(i)} className={checked(i)?"even:bg-slate-50":"bg-amber-50"}>
-            <td className="border-b border-slate-200 px-2 text-center"><input aria-label={"取込 "+(i+1)} className="size-4" type="checkbox" disabled={unavailable.has(i)} checked={checked(i)}
+            <td className="border-b border-slate-200 px-2 text-center"><input aria-label={"取込 "+(i+1)} className="size-4" type="checkbox" disabled={locked(i)||unavailable.has(i)} checked={checked(i)}
               onChange={e=>{const next=new Set(omit);if(e.target.checked)next.delete(i);else next.add(i);exclude(next)}}/></td>
             <td className="border-b border-slate-200 px-2">{t.entry_date}{pay&&<small className="ml-2 text-slate-600">{payType(source[i])}</small>}{pending(i)&&<b className="ml-1 text-amber-800">未確定</b>}</td>
             {cell("name","w-64")}
-            <td className="border-b border-slate-200 px-2 text-right font-medium tabular-nums">{t.kind==="収入"?(pay?"入金 ":"返金 "):""}{t.amount.toLocaleString("ja-JP")}</td>
+            <td className="border-b border-slate-200 px-2 text-right font-medium tabular-nums">{t.kind==="収入"?(pay||ledgerCsv?"入金 ":"返金 "):""}{t.amount.toLocaleString("ja-JP")}</td>
+            {!!savedMatches.size&&<AmountReview match={savedMatches.get(i)}/>}
             {cell("note","w-56")}{cell("scope","w-24",["家計","経費"])}{cell("category","w-32")}{cell("purpose","w-24",["消費","浪費","投資"])}
-            <td className="border-b border-slate-200 px-2">
+            {!ledgerCsv&&<td className="border-b border-slate-200 px-2">
               <select className="max-w-56 py-2" aria-label={source[i].name+"の固定費"} value={fixed[i]} onChange={e=>{setFixed(fixed.map((old,j)=>j===i?e.target.value:old));focus(null)}}>
                 <option value="">通常明細</option>
                 {costs.map(c=><option key={c.id} value={c.id}>固定費 ／ {c.name}（{c.category}）</option>)}
@@ -180,7 +187,7 @@ export default function PdfSheet({categories,newCost,rows,source,change,fixed,se
               <button type="button" aria-label={source[i].name+"の固定費を新規追加"} className="ml-2 rounded border border-blue-200 px-2 py-1 font-medium text-blue-800 hover:bg-blue-50"
                 onClick={()=>{focus(null);newCost(i)}}>＋ 新規追加</button>
               {unavailable.has(i)&&<b className="text-amber-800">{amount!=null?"計上済み "+amount.toLocaleString("ja-JP")+"円":"同月に選択済み"}（除外）</b>}
-            </td>
+            </td>}
           </tr>;
         })}</tbody>
       </table>
