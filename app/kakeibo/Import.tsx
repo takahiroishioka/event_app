@@ -11,7 +11,11 @@ import type { Transaction } from "./csv";
 
 type Preview = { matches:Map<number,SavedMatch>; format?: "sony"|"paypay"|"csv"; source?: Transaction[]; fresh: Transaction[]; errors: string[] };
 
+type Draft={format:NonNullable<Preview["format"]>;source:Transaction[];fresh:Transaction[];fixed:string[];omit:number[];matched:number[]};
+const drafts=()=>createClient().from("household_import_drafts");
+
 export default function Import({ choices=[], owner, disabled, done, setImporting }: { choices?:string[]; owner: string; disabled: boolean; done: (month: string) => void; setImporting: (value: boolean) => void }) {
+  const [revision,setRevision]=useState<string|null>(null);
   const [preview, show] = useState<Preview | null>(null);
   const [status, tell] = useState("");
   const [busy, lock] = useState(false);
@@ -40,10 +44,11 @@ export default function Import({ choices=[], owner, disabled, done, setImporting
   const dates = selected.map(row => row.entry_date).sort();
   const total = (kind: string) => selected.reduce((sum, t) => sum + (t.kind === kind ? t.amount : 0), 0).toLocaleString("ja-JP");
   async function load(file: File) {
+    setRevision(null);setAdding(null);
     const pdf=/\.pdf$/i.test(file.name) || file.type==="application/pdf";
     setImporting(true); lock(true); show(null); tell("明細を照合中…");
     try {
-      const {readSony,sonyKey}=await import("./sony");
+      const {readSony}=await import("./sony");
       const csv=pdf?null:await import("./csv");
       const text=csv?csv.decode(await file.arrayBuffer()):"";
       const pay=csv?await import("./paypay"):null;
@@ -56,6 +61,13 @@ export default function Import({ choices=[], owner, disabled, done, setImporting
         tell(errors.length ? "エラーを修正してから、もう一度選択してください。" : "明細がありません。");
         return;
       }
+      await prepare(entries,format,file.name);
+    } catch (e) { setImporting(false); tell(e instanceof Error ? e.message : "ファイルを確認してください。"); }
+    finally { lock(false); }
+  }
+
+  async function prepare(entries:Transaction[],format:Draft["format"],label:string,draft?:Draft){
+      const identity=format==="paypay"?(await import("./paypay")).payKey:format==="sony"?(await import("./sony")).sonyKey:(await import("./csv")).keyOf;
       const allDates = entries.map(t => t.entry_date).sort();
       const saved: Saved[] = [];
       const first=format?allDates[0].slice(0,7)+"-01":allDates[0];
@@ -68,22 +80,86 @@ export default function Import({ choices=[], owner, disabled, done, setImporting
         saved.push(...data);
         if (data.length < 500) break;
       }
-      const matches=sameDayAmounts(entries,saved,parsed?pay!.payKey:pdf?sonyKey:csv!.keyOf);
+      const matches=sameDayAmounts(entries,saved,identity);
       const {data,error}=format==="csv"?{data:[],error:null}:await createClient().from("household_fixed_costs").select("id,name,category,purpose,scope").eq("user_id",owner).order("name");
       if(error) throw Error("固定費一覧を取得できませんでした。再度お試しください。");
       const plan=prepareFixed(entries,saved);
       if(format==="csv")plan.omit.clear();
-      for(const i of matches.keys())plan.omit.add(i);
-      setCosts(data);setFixed(plan.ids);setOccupied(plan.occupied);exclude(plan.omit);
-      show({matches,format,source:entries,fresh:format==="csv"?entries:entries.map(t=>({...t,note:""})),errors});
-      tell(file.name + "　全" + entries.length + "件");
-    } catch (e) { setImporting(false); tell(e instanceof Error ? e.message : "ファイルを確認してください。"); }
-    finally { lock(false); }
+      const ignored=draft?new Set(draft.omit):plan.omit;
+      const previous=new Set(draft?.matched);
+      for(const i of matches.keys())if(!previous.has(i))ignored.add(i);
+      const ids=draft?.fixed.map((id,i)=>{
+        if(!id||data.some(c=>c.id===id))return id;
+        ignored.add(i);
+        return "";
+      })??plan.ids;
+      setCosts(data);setFixed(ids);setOccupied(plan.occupied);exclude(ignored);
+      show({matches,format,source:entries,fresh:draft?.fresh??(format==="csv"?entries:entries.map(t=>({...t,note:""}))),errors:[]});
+      tell(label+"　全"+entries.length+"件"+(draft?.fixed.some((id,i)=>id!==ids[i])?"　削除された固定費の行は選択を外しました。":""));
   }
+
+  async function resume(){
+    lock(true);setImporting(true);tell("下書きを照合中…");
+    try{
+      const {data,error}=await drafts().select("revision,payload").eq("user_id",owner).maybeSingle();
+      if(error)throw error;
+      if(!data){tell("保存された下書きはありません。");setImporting(false);return;}
+      const draft:Draft=data.payload;
+      await prepare(draft.source,draft.format,"下書きを再開しました",draft);
+      setRevision(data.revision);
+    }catch{setImporting(false);tell("下書きの読み込みに失敗しました。");}
+    finally{lock(false);}
+  }
+
+  async function storeDraft(){
+    if(!preview?.format||!preview.source)return;
+    lock(true);
+    try{
+      const payload:Draft={source:preview.source,fresh:preview.fresh,format:preview.format,fixed,omit:[...omit],matched:[...preview.matches.keys()]};
+      const next=crypto.randomUUID();
+      const result=revision
+        ?await drafts().update({payload,revision:next}).eq("user_id",owner).eq("revision",revision).select("revision")
+        :await drafts().insert({user_id:owner,payload,revision:next}).select("revision");
+      if(result.error?.code==="23505"||(!result.error&&!result.data?.length)){
+        tell("別の下書きがあるか、他の端末で変更されました。保存していません。既存の下書きを再開してください。");return;
+      }
+      if(result.error)throw result.error;
+      setRevision(next);tell("下書きを保存しました。同じアカウントのPCで「下書きを再開」を押してください。");
+    }catch{tell("下書きを保存できませんでした。画面を閉じずに再度お試しください。");}
+    finally{lock(false);}
+  }
+
+  async function removeDraft(version=revision){
+    if(!revision)return;
+    const {error,data}=await drafts().delete().eq("user_id",owner).eq("revision",version).select("revision");
+    if(error||!data.length)throw Error();
+    setRevision(null);
+  }
+
+  async function discard(){
+    if(!confirm("保存済みの下書きを削除しますか？"))return;
+    lock(true);
+    try{await removeDraft();show(null);setImporting(false);tell("下書きを削除しました。");}
+    catch{tell("削除できませんでした。下書きを再読み込みしてください。");}
+    finally{lock(false);}
+  }
+
   async function save() {
     if (!selected.length || busy) return;
     lock(true);
 
+    let version=revision;
+    if(revision){
+      try{
+        version=crypto.randomUUID();
+        const {data,error}=await drafts().update({revision:version}).eq("user_id",owner).eq("revision",revision).select("revision");
+        if(error||!data.length)throw Error();
+        setRevision(version);
+      }catch{
+        tell("最新の下書きを確認できないため、取り込みを中止しました。下書きを再読み込みしてください。");
+        lock(false);return;
+      }
+    }
     let count = 0;
     try {
       while (count < selected.length) {
@@ -93,7 +169,8 @@ export default function Import({ choices=[], owner, disabled, done, setImporting
         if (error) throw error;
         count += batch.length;
       }
-      tell(count + "件を取り込みました。");
+      try{await removeDraft(version);tell(count + "件を取り込みました。");}
+      catch{tell(count+"件を取り込みましたが、下書きが残っています。再取込にご注意ください。");}
     } catch {
       tell(count + "件まで登録を確認しました。ファイルを再選択して登録済みの明細を確認してください。");
     } finally {
@@ -105,12 +182,18 @@ export default function Import({ choices=[], owner, disabled, done, setImporting
     <summary onClick={e => { if (busy || preview) e.preventDefault(); }} className="cursor-pointer font-bold text-blue-700">CSV・PDF取込</summary>
     <p className="my-3 text-sm">PayPayの取引履歴CSV、ソニー銀行の「ご利用明細書」PDF または家計簿CSV（UTF-8・Shift_JIS）を選択してください。ファイルは端末内で読み取ります。</p>
     <a className="text-sm text-blue-700 underline" download="家計簿.csv" href={"data:text/csv;charset=utf-8," + encodeURIComponent("\uFEFF年月日,年,月,日,名称,区分,小計_税込,勘定区分,用途区分,備考,家計/経費\r\n")}>ひな形をダウンロード</a>
-    <input className="my-3 block w-full text-sm file:mr-3 file:rounded-xl file:bg-blue-50 file:p-3 file:text-blue-800" aria-label="家計簿CSV・PayPay CSV・ソニー銀行PDF" type="file" accept=".csv,.pdf,application/pdf" disabled={disabled || busy}
+    <input className="my-3 block w-full text-sm file:mr-3 file:rounded-xl file:bg-blue-50 file:p-3 file:text-blue-800" aria-label="家計簿CSV・PayPay CSV・ソニー銀行PDF" type="file" accept=".csv,.pdf,application/pdf" disabled={disabled || busy || !!preview?.format}
       onChange={e => { const file = e.target.files?.[0]; e.target.value = ""; if (file) void load(file); }}/>
+    {!preview?.format&&<button type="button" className="mb-2 rounded-lg bg-blue-50 p-3 font-bold text-blue-800" disabled={busy||disabled} onClick={resume}>下書きを再開</button>}
     <p role="status" className="break-all">{status}</p>
     {preview && <div className="mt-3 space-y-3 text-sm">
       {!!preview.errors.length ? <div className="max-h-52 overflow-auto text-red-700">{preview.errors.map(msg => <p key={msg}>{msg}</p>)}</div> : <>
         {preview.format && !!preview.fresh.length && <fieldset disabled={busy} className="min-w-0 space-y-2">
+          <div className="flex flex-wrap items-center gap-3">
+            <button type="button" disabled={adding!==null} className="rounded-lg bg-blue-700 p-3 font-bold text-white disabled:opacity-50" onClick={storeDraft}>下書きを保存</button>
+            {revision&&<button type="button" className="text-red-700 underline" onClick={discard}>下書きを削除</button>}
+            <span>編集内容をアカウントに1件保存し、別の端末で再開できます。元ファイルは送信しません。</span>
+          </div>
           {preview.format==="paypay"?<p>支払いと送金は支出、受け取りは収入として初期選択しています。チャージ・ポイント付与は必要な行だけ選択してください。</p>:
           preview.format==="sony"&&<p>取引日と円建てのご利用金額を使用します。未確定 {preview.source!.filter(t=>t.note.includes("未確定")).length}件は初期選択から除外。返品・取消は返金収入として扱います。</p>}
           {preview.format!=="csv"&&<p>固定費に振り分ける場合は、各行の「通常明細」から項目を選択してください。同じ固定費は月に1件までです。</p>}
@@ -134,7 +217,7 @@ export default function Import({ choices=[], owner, disabled, done, setImporting
           <button disabled={disabled || busy || selected.some(t=>!t.category.trim()||!t.name.trim())} className="rounded-xl bg-blue-600 px-5 py-3 font-bold text-white disabled:opacity-50" onClick={save}>{selected.length}件を取り込む</button>
         </>}
       </>}
-      <button disabled={busy} className="ml-3 underline" onClick={() => { show(null); tell(""); setImporting(false); }}>キャンセル</button>
+      <button disabled={busy} className="ml-3 underline" onClick={() => { show(null); setRevision(null); setAdding(null); tell(""); setImporting(false); }}>キャンセル</button>
     </div>}
   </details>;
 }
