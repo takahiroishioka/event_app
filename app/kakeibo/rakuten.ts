@@ -47,9 +47,11 @@ export function reconcileRakuten(rows:Transaction[]){
   }
   for(const {bank,card} of groups.values()){
     if(!bank.length||!card.length)continue;
-    const unique=bank.length===1&&card.length===1&&!card[0].note.includes("未確定");
-    for(const row of unique?bank:card)row.note+=" 照合候補";
-    for(const row of unique?card:bank)row.note+=unique?" 口座と一致":" 要確認（口座優先）";
+    const confirmed=card.filter(row=>!row.note.includes("未確定"));
+    for(let i=0;i<Math.min(bank.length,confirmed.length);i++){
+      bank[i].note+=" 照合候補";
+      confirmed[i].note+=" 口座と一致";
+    }
   }
   return rows.sort((a,b)=>a.entry_date.localeCompare(b.entry_date)||a.amount-b.amount);
 }

@@ -216,7 +216,7 @@ export default function Import({ choices=[], owner, disabled, done, setImporting
             {revision&&<button type="button" className="text-red-700 underline" onClick={discard}>下書きを削除</button>}
             <span>編集内容をアカウントに1件保存し、別の端末で再開できます。元ファイルは送信しません。</span>
           </div>
-          {preview.format==="rakuten"&&<p className="bg-amber-50 p-2">楽天銀行の照合候補 {preview.source!.filter(t=>t.note.includes("照合候補")).length}件を初期選択から除外。口座にデビットの記載があり、同日・同額・同じ入出金区分なら、1対1は利用店名のあるデビットを優先し、複数候補や未確定は口座を優先します。日付がずれた取引は手動で確認してください。</p>}
+          {preview.format==="rakuten"&&<p className="bg-amber-50 p-2">楽天銀行の照合候補 {preview.source!.filter(t=>t.note.includes("照合候補")).length}件を初期選択から除外。口座にデビットの記載があり、同日・同額・同じ入出金区分なら、確定したデビットと上から1件ずつ照合し、店名のあるデビットを優先します。余った明細は残します。日付がずれた取引は手動で確認してください。</p>}
           {preview.format==="paypay"?<p>支払いと送金は支出、受け取りは収入として初期選択しています。チャージ・ポイント付与は必要な行だけ選択してください。</p>:
           preview.format==="sony"&&<p>取引日と円建てのご利用金額を使用します。未確定 {preview.source!.filter(t=>t.note.includes("未確定")).length}件は初期選択から除外。返品・取消は返金収入として扱います。</p>}
           {preview.format!=="csv"&&<p>固定費に振り分ける場合は、各行の「通常明細」から項目を選択してください。同じ固定費は月に1件までです。</p>}
