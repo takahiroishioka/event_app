@@ -1,5 +1,6 @@
 "use client";
 
+import {categoryOptions} from "./CategoryField";
 import NewFixedCost from "./NewFixedCost";
 import PdfSheet from "./PdfSheet";
 import { useState } from "react";
@@ -10,7 +11,7 @@ import { useDuplicateDialog } from "./DuplicateDialog";
 
 type Preview = { pdf?: boolean; source?: Transaction[]; fresh: Transaction[]; duplicates: Transaction[]; errors: string[] };
 
-export default function Import({ owner, disabled, done, setImporting }: { owner: string; disabled: boolean; done: (month: string) => void; setImporting: (value: boolean) => void }) {
+export default function Import({ choices=[], owner, disabled, done, setImporting }: { choices?:string[]; owner: string; disabled: boolean; done: (month: string) => void; setImporting: (value: boolean) => void }) {
   const [preview, show] = useState<Preview | null>(null);
   const { modal, confirmDuplicates } = useDuplicateDialog();
   const [status, tell] = useState("");
@@ -21,6 +22,7 @@ export default function Import({ owner, disabled, done, setImporting }: { owner:
   const [costs,setCosts]=useState<Cost[]>([]);
   const [fixed,setFixed]=useState<string[]>([]);
   const [occupied,setOccupied]=useState(new Map<string,number>());
+  const categories=categoryOptions([...choices,...costs.map(c=>c.category)]);
   const used=new Set<string>();
   const unavailable=new Set<number>();
   const pdfRows:Saved[]=[];
@@ -134,13 +136,13 @@ export default function Import({ owner, disabled, done, setImporting }: { owner:
             <button type="button" className="ml-2 underline" onClick={e=>e.currentTarget.closest("fieldset")?.querySelector("[data-conflict=true]")?.scrollIntoView({block:"center"})}>該当行を見る</button>
           </p>}
           <strong>{selected.length}件選択中（固定費 {pdfRows.filter(t=>t.fixed_id).length}件）</strong>
-          {adding!==null&&<NewFixedCost row={preview.fresh[adding]} owner={owner} costs={costs}
+          {adding!==null&&<NewFixedCost categories={categories} row={preview.fresh[adding]} owner={owner} costs={costs}
             close={()=>setAdding(null)} created={cost=>{
               setCosts(old=>[...old,cost].sort((a,b)=>a.name.localeCompare(b.name,"ja")));
               setFixed(old=>old.map((id,i)=>i===adding?cost.id:id));
               setAdding(null);
             }}/>}
-          <PdfSheet newCost={setAdding} rows={preview.fresh} source={preview.source!} change={fresh=>show({...preview,fresh})}
+          <PdfSheet categories={categories} newCost={setAdding} rows={preview.fresh} source={preview.source!} change={fresh=>show({...preview,fresh})}
             fixed={fixed} setFixed={setFixed} costs={costs} unavailable={unavailable} occupied={occupied} omit={omit} exclude={exclude}/>
         </fieldset>}
         {!!selected.length && <>

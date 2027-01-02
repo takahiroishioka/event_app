@@ -1,14 +1,16 @@
 "use client";
 
 import {useEffect,useRef,useState,type FormEvent} from "react";
+import CategoryField from "./CategoryField";
 import {createClient} from "@/lib/supabase/client";
 import type {Transaction} from "./csv";
 import type {Cost} from "./pdfFixed";
 
 const field="block w-full rounded-lg border border-slate-300 bg-white p-2 text-base";
-export default function NewFixedCost({row,owner,costs,close,created}:{
-  row:Transaction; owner:string; costs:Cost[]; close:()=>void; created:(cost:Cost)=>void;
+export default function NewFixedCost({categories,row,owner,costs,close,created}:{
+  categories:string[]; row:Transaction; owner:string; costs:Cost[]; close:()=>void; created:(cost:Cost)=>void;
 }){
+  const [category,setCategory]=useState(row.category);
   const dialog=useRef<HTMLDialogElement>(null);
   const [error,tell]=useState("");
   const [saving,lock]=useState(false);
@@ -45,7 +47,7 @@ export default function NewFixedCost({row,owner,costs,close,created}:{
         <label>支払日<select className={field} name="day" defaultValue={Number(row.entry_date.slice(-2))}>
           {Array.from({length:31},(_,i)=><option key={i} value={i+1}>{i===30?"月末":(i+1)+"日"}</option>)}
         </select></label>
-        <label>勘定区分<input className={field} name="category" required maxLength={60} defaultValue={row.category} list="categories"/></label>
+        <div>勘定区分<CategoryField aria-label="勘定区分" options={categories} name="category" required className={field} value={category} onChange={e=>setCategory(e.target.value)}/></div>
         <label>用途区分<input className={field} name="purpose" required maxLength={60} defaultValue={row.purpose} list="purposes"/></label>
         <p className="col-span-2 text-sm text-slate-600">固定費一覧に追加し、この行に設定します。金額は明細の取込時に登録されます。</p>
         {error&&<p className="col-span-2 text-red-700" role="alert">{error}</p>}
