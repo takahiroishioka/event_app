@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import ShareMode from "./ShareMode";
 import { exampleMonth } from "./exampleMonth";
+import TaskSpaceLink from "./TaskSpaceLink";
 import SpendingCharts from "./SpendingCharts";
 import { ChartColumn, ChevronDown, Bus, CarFront, ChevronLeft, ChevronRight, Fuel, Pencil, Store, Trash2 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
@@ -170,6 +171,7 @@ export default function Ledger({ owner, today, initialFilter, seed }: { seed: st
         <Link className="rounded-xl bg-slate-900 px-4 py-3 text-sm font-bold text-white"
           href={"/kakeibo/dashboard" + query + (seed ? "&preview=" + seed : "")}>ダッシュボード</Link>
         {!seed && <>
+        <TaskSpaceLink month={month} separate={busy||!!editing||importing}/>
         <Link className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm font-bold text-blue-800" href="/kakeibo/recent">直近の一括編集</Link>
         <Link className="rounded-xl bg-blue-600 px-4 py-3 text-sm font-bold text-white" href={"/kakeibo/fixed?month=" + month}>固定費一覧</Link></>}
         <ShareMode base={"/kakeibo"+query} seed={seed} disabled={busy || importing}/>
