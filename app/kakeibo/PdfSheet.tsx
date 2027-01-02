@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import CategoryField from "./CategoryField";
 import type { Transaction } from "./csv";
 import {slot, type Cost} from "./pdfFixed";
 
@@ -9,12 +10,13 @@ const titles={name:"件名",note:"メモ",category:"勘定区分",scope:"家計�
 const normal=(value:string)=>value.normalize("NFKC").toLowerCase().trim();
 const btn="rounded-lg border border-slate-300 bg-white px-3 py-2 font-medium disabled:opacity-40";
 type Props={
-  rows:Transaction[]; source:Transaction[]; change:(rows:Transaction[])=>void;
+  categories:string[];
+  newCost:(index:number)=>void; rows:Transaction[]; source:Transaction[]; change:(rows:Transaction[])=>void;
   fixed:string[]; setFixed:(v:string[])=>void; costs:Cost[]; unavailable:Set<number>;
   occupied:Map<string,number>; omit:Set<number>; exclude:Dispatch<SetStateAction<Set<number>>>;
 };
 
-export default function PdfSheet({rows,source,change,fixed,setFixed,costs,unavailable,occupied,omit,exclude}:Props){
+export default function PdfSheet({categories,newCost,rows,source,change,fixed,setFixed,costs,unavailable,occupied,omit,exclude}:Props){
   const [query,search]=useState("");
   const [active,focus]=useState<{i:number;key:Column}|null>(null);
   const [drag,track]=useState<{from:number;to:number;key:Column}|null>(null);
@@ -126,8 +128,8 @@ export default function PdfSheet({rows,source,change,fixed,setFixed,costs,unavai
               }
             };
             return <td key={key} className={"relative border-r border-b border-slate-200 "+(highlight?"bg-blue-100":"")}>
-              {options?<select {...props}>{options.map(v=><option key={v}>{v}</option>)}</select>:
-                <input {...props} maxLength={key==="note"?780:key==="name"?150:60} list={key==="category"?"categories":undefined}
+              {key==="category"?<CategoryField {...props} options={categories}/>:options?<select {...props}>{options.map(v=><option key={v}>{v}</option>)}</select>:
+                <input {...props} maxLength={key==="note"?780:key==="name"?150:60}
                   title={key==="name"?"元の件名　"+source[i].name:undefined}/>}
               <span className="absolute right-0 bottom-0 grid size-4 touch-none cursor-crosshair place-items-end" title="上下にドラッグしてフィル"
                 onPointerDown={e=>{
@@ -174,6 +176,8 @@ export default function PdfSheet({rows,source,change,fixed,setFixed,costs,unavai
                 <option value="">通常明細</option>
                 {costs.map(c=><option key={c.id} value={c.id}>固定費 ／ {c.name}（{c.category}）</option>)}
               </select>
+              <button type="button" aria-label={source[i].name+"の固定費を新規追加"} className="ml-2 rounded border border-blue-200 px-2 py-1 font-medium text-blue-800 hover:bg-blue-50"
+                onClick={()=>{focus(null);newCost(i)}}>＋ 新規追加</button>
               {unavailable.has(i)&&<b className="text-amber-800">{amount!=null?"計上済み "+amount.toLocaleString("ja-JP")+"円":"同月に選択済み"}（除外）</b>}
             </td>
           </tr>;
