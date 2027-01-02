@@ -9,6 +9,7 @@ import SpendingCharts from "./SpendingCharts";
 import { CalendarDays, ChartColumn, ChevronDown, Bus, CarFront, ChevronLeft, ChevronRight, Fuel, Pencil, Store, Trash2 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import Link from "next/link";
+import ReviewList from "./ReviewList";
 import Import from "./Import";
 import Filters, { matchesFilter, type Filter } from "./Filters";
 import { usePresets } from "./Presets";
@@ -267,6 +268,7 @@ export default function Ledger({ owner, today, initialFilter, seed }: { seed: st
       </div>
     </section>
     {!seed && <div className="flex flex-wrap items-center gap-2">
+    <ReviewList owner={owner} choices={choices} revision={revision} disabled={busy||importing||!!editing} done={value=>{setDayIndex(null);setMonth(value);reload()}}/>
     <Import choices={choices} owner={owner} disabled={busy || !!editing} setImporting={setImporting} done={value => {
       setDayIndex(null); setMonth(value); setDraft({ ...draft, day: "" }); setMessage(""); reload();
     }} />

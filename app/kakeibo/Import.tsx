@@ -1,5 +1,6 @@
 "use client";
 
+import {reviewKeys,unmatchedDebits} from "./review";
 import {categoryOptions} from "./CategoryField";
 import {sameDayAmounts,type SavedMatch} from "./sameDayAmounts";
 import NewFixedCost from "./NewFixedCost";
@@ -11,7 +12,7 @@ import type { Transaction } from "./csv";
 
 type Preview = { matches:Map<number,SavedMatch>; format?: "sony"|"paypay"|"csv"|"rakuten"; source?: Transaction[]; fresh: Transaction[]; errors: string[] };
 
-type Draft={format:NonNullable<Preview["format"]>;source:Transaction[];fresh:Transaction[];fixed:string[];omit:number[];matched:number[]};
+type Draft={format:NonNullable<Preview["format"]>;source:Transaction[];fresh:Transaction[];fixed:string[];omit:number[];review?:number[];matched:number[]};
 const drafts=()=>createClient().from("household_import_drafts");
 
 export default function Import({ choices=[], owner, disabled, done, setImporting }: { choices?:string[]; owner: string; disabled: boolean; done: (month: string) => void; setImporting: (value: boolean) => void }) {
@@ -19,6 +20,7 @@ export default function Import({ choices=[], owner, disabled, done, setImporting
   const [preview, show] = useState<Preview | null>(null);
   const [status, tell] = useState("");
   const [busy, lock] = useState(false);
+  const [review,setReview]=useState(new Set<number>());
   const [omit,exclude] = useState<Set<number>>(new Set());
   const [adding,setAdding]=useState<number|null>(null);
   const [costs,setCosts]=useState<Cost[]>([]);
@@ -27,6 +29,8 @@ export default function Import({ choices=[], owner, disabled, done, setImporting
   const categories=categoryOptions([...choices,...costs.map(c=>c.category)]);
   const used=new Set<string>();
   const unavailable=new Set<number>();
+  const held:{user_id:string;source_key:string;original_name:string;entry:Saved}[]=[];
+  const keys=preview?.source?reviewKeys(preview.source,preview.format!):[];
   const sheetRows:Saved[]=[];
   if(preview?.format) preview.fresh.forEach((t,i)=>{
     if(preview.matches.get(i)?.exact && preview.format!=="csv")return;
@@ -35,13 +39,17 @@ export default function Import({ choices=[], owner, disabled, done, setImporting
     const original=preview.source![i];
     const entry={...t,name:t.name.trim(),category:t.category.trim(),note:preview.format==="csv"?t.note:[original.note,t.note.trim()].filter(Boolean).join(" ／ ")};
     const current=c?{...asFixed(entry,c),name:entry.name}:entry;
+    if(review.has(i)){
+      held.push({user_id:owner,source_key:keys[i],original_name:original.name,entry:current});
+      return;
+    }
     if(c && (occupied.has(key)||used.has(key))){unavailable.add(i);return;}
     if(omit.has(i))return;
     if(c)used.add(key);
     sheetRows.push(current);
   });
   const selected=sheetRows;
-  const dates = selected.map(row => row.entry_date).sort();
+  const dates = (selected.length?selected:held.map(r=>r.entry)).map(row => row.entry_date).sort();
   const total = (kind: string) => selected.reduce((sum, t) => sum + (t.kind === kind ? t.amount : 0), 0).toLocaleString("ja-JP");
   async function load(file: File, rakuten?:File[]) {
     setRevision(null);setAdding(null);
@@ -110,6 +118,12 @@ export default function Import({ choices=[], owner, disabled, done, setImporting
         ignored.add(i);
         return "";
       })??plan.ids;
+      const pending=draft?.review?new Set(draft.review):format==="rakuten"?unmatchedDebits(entries,saved):new Set<number>();
+      for(const i of pending){
+        if(!entries[i]||(matches.get(i)?.exact&&format!=="csv"))pending.delete(i);
+        else ignored.add(i);
+      }
+      setReview(pending);
       setCosts(data);setFixed(ids);setOccupied(plan.occupied);exclude(ignored);
       show({matches,format,source:entries,fresh:draft?.fresh??(format==="csv"?entries:entries.map(t=>({...t,note:""}))),errors:[]});
       tell(label+"　全"+entries.length+"件"+(draft?.fixed.some((id,i)=>id!==ids[i])?"　削除された固定費の行は選択を外しました。":""));
@@ -132,7 +146,7 @@ export default function Import({ choices=[], owner, disabled, done, setImporting
     if(!preview?.format||!preview.source)return;
     lock(true);
     try{
-      const payload:Draft={source:preview.source,fresh:preview.fresh,format:preview.format,fixed,omit:[...omit],matched:[...preview.matches.keys()]};
+      const payload:Draft={source:preview.source,fresh:preview.fresh,format:preview.format,fixed,omit:[...omit],review:[...review],matched:[...preview.matches.keys()]};
       const next=crypto.randomUUID();
       const result=revision
         ?await drafts().update({payload,revision:next}).eq("user_id",owner).eq("revision",revision).select("revision")
@@ -162,7 +176,7 @@ export default function Import({ choices=[], owner, disabled, done, setImporting
   }
 
   async function save() {
-    if (!selected.length || busy) return;
+    if ((!selected.length&&!held.length) || busy) return;
     lock(true);
 
     let version=revision;
@@ -177,6 +191,14 @@ export default function Import({ choices=[], owner, disabled, done, setImporting
         lock(false);return;
       }
     }
+    if(held.length){
+      try{
+        const {error}=await createClient().from("household_reviews").upsert(held,{onConflict:"user_id,source_key",ignoreDuplicates:true});
+        if(error)throw error;
+      }catch{
+        tell("要確認を保存できなかったため、通常の取り込みも中止しました。");lock(false);return;
+      }
+    }
     let count = 0;
     try {
       while (count < selected.length) {
@@ -186,7 +208,7 @@ export default function Import({ choices=[], owner, disabled, done, setImporting
         if (error) throw error;
         count += batch.length;
       }
-      try{await removeDraft(version);tell(count + "件を取り込みました。");}
+      try{await removeDraft(version);tell(count + "件を取り込みました。"+(held.length?" 要確認 "+held.length+"件（保存済みを含む）":""));}
       catch{tell(count+"件を取り込みましたが、下書きが残っています。再取込にご注意ください。");}
     } catch {
       tell(count + "件まで登録を確認しました。ファイルを再選択して登録済みの明細を確認してください。");
@@ -216,7 +238,7 @@ export default function Import({ choices=[], owner, disabled, done, setImporting
             {revision&&<button type="button" className="text-red-700 underline" onClick={discard}>下書きを削除</button>}
             <span>編集内容をアカウントに1件保存し、別の端末で再開できます。元ファイルは送信しません。</span>
           </div>
-          {preview.format==="rakuten"&&<p className="bg-amber-50 p-2">楽天銀行の照合候補 {preview.source!.filter(t=>t.note.includes("照合候補")).length}件を初期選択から除外。口座にデビットの記載があり、同日・同額・同じ入出金区分なら、確定したデビットと上から1件ずつ照合し、店名のあるデビットを優先します。余った明細は残します。日付がずれた取引は手動で確認してください。</p>}
+          {preview.format==="rakuten"&&<p className="bg-amber-50 p-2">楽天銀行の照合候補 {preview.source!.filter(t=>t.note.includes("照合候補")).length}件を初期選択から除外。口座にデビットの記載があり、同日・同額・同じ入出金区分なら、確定したデビットと上から1件ずつ照合し、店名のあるデビットを優先します。未照合のデビット引き落としは自動で要確認にします。日付がずれた取引は手動で確認してください。</p>}
           {preview.format==="paypay"?<p>支払いと送金は支出、受け取りは収入として初期選択しています。チャージ・ポイント付与は必要な行だけ選択してください。</p>:
           preview.format==="sony"&&<p>取引日と円建てのご利用金額を使用します。未確定 {preview.source!.filter(t=>t.note.includes("未確定")).length}件は初期選択から除外。返品・取消は返金収入として扱います。</p>}
           {preview.format!=="csv"&&<p>固定費に振り分ける場合は、各行の「通常明細」から項目を選択してください。同じ固定費は月に1件までです。</p>}
@@ -231,13 +253,14 @@ export default function Import({ choices=[], owner, disabled, done, setImporting
               setFixed(old=>old.map((id,i)=>i===adding?cost.id:id));
               setAdding(null);
             }}/>}
-          <PdfSheet savedMatches={preview.matches} ledgerCsv={preview.format==="csv"} categories={categories} newCost={setAdding} rows={preview.fresh} source={preview.source!} change={fresh=>show({...preview,fresh})}
+          <p className="font-bold text-amber-900">要確認 {held.length}件 ／ {held.reduce((sum,r)=>sum+r.entry.amount,0).toLocaleString()}円　要確認は収支に含めず、一覧に保存します。</p>
+          <PdfSheet review={review} setReview={setReview} savedMatches={preview.matches} ledgerCsv={preview.format==="csv"} categories={categories} newCost={setAdding} rows={preview.fresh} source={preview.source!} change={fresh=>show({...preview,fresh})}
             fixed={fixed} setFixed={setFixed} costs={costs} unavailable={unavailable} occupied={occupied} omit={omit} exclude={exclude}/>
         </fieldset>}
-        {!!selected.length && <>
+        {(!!selected.length||!!held.length) && <>
           <p>{dates[0]} 〜 {dates[dates.length-1]}　収入 {total("収入")}円 ／ 支出 {total("支出")}円</p>
           {selected.some(t=>!t.category.trim()||!t.name.trim()) && <p role="alert">件名と勘定区分を入力してください。</p>}
-          <button disabled={disabled || busy || selected.some(t=>!t.category.trim()||!t.name.trim())} className="rounded-xl bg-blue-600 px-5 py-3 font-bold text-white disabled:opacity-50" onClick={save}>{selected.length}件を取り込む</button>
+          <button disabled={disabled || busy || selected.some(t=>!t.category.trim()||!t.name.trim())} className="rounded-xl bg-blue-600 px-5 py-3 font-bold text-white disabled:opacity-50" onClick={save}>{selected.length?selected.length+"件を取り込む":""}{held.length?(selected.length?" ＋ ":"")+"要確認"+held.length+"件を保存":""}</button>
         </>}
       </>}
       <button disabled={busy} className="ml-3 underline" onClick={() => { show(null); setRevision(null); setAdding(null); tell(""); setImporting(false); }}>キャンセル</button>
