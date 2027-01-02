@@ -58,11 +58,11 @@ export default function Ledger({ owner, today, initialFilter, seed }: { seed: st
     async function loadCosts(){
       const list:Cost[]=[];
       while(live){
-        const {data,error}=await db.from("household_fixed_costs").select("id,name,scope,category,purpose")
+        const {data,error}=await db.from("household_fixed_costs").select("*")
           .eq("user_id",owner).order("name").order("id").range(list.length,list.length+499);
         if(!live)return;
         if(error){setCostState("error");return;}
-        list.push(...data);
+        list.push(...data.filter(item=>!item.is_hidden));
         if(data.length<500){setCosts(list);setCostState("ready");return;}
       }
     }

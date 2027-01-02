@@ -7,7 +7,7 @@ import { paymentDate, parseAmount } from "./amount";
 import { moveVisible, parseTags } from "./ordering";
 import { sameEntry, useDuplicateDialog } from "../DuplicateDialog";
 
-type Cost = { scope: string; id: string; name: string; category: string; purpose: string; payment_day: number; tags?: string[]; sort_order?: number | null; memo?: string };
+type Cost = { is_hidden?: boolean; scope: string; id: string; name: string; category: string; purpose: string; payment_day: number; tags?: string[]; sort_order?: number | null; memo?: string };
 
 const chip = (on: boolean) => "rounded-full border px-3 py-1 text-sm break-all " +
   (on ? "border-blue-700 bg-blue-700 text-white" : "border-slate-200 bg-white text-slate-700");
@@ -73,9 +73,27 @@ export default function FixedCosts({ owner, month }: { owner: string; month: str
   const [drag, setDrag] = useState<{from: number; to: number} | null>(null);
   const tags = [...new Set(items.flatMap(item => item.tags ?? []))];
   const draft = parseTags(tagText);
-  const visible = items.filter(item => (!category || category === item.category) &&
+  const [showHidden,setShowHidden]=useState(false);
+  const hiddenCount=items.filter(item=>item.is_hidden).length;
+  const filtered = items.filter(item => (!category || category === item.category) &&
     filters.every(tag => item.tags?.includes(tag)));
-  const totals = months.map(m => visible.reduce((sum, item) => sum + (values[item.id + m] ?? 0), 0));
+  const visible = filtered.filter(item=>showHidden||!item.is_hidden);
+  const totals = months.map(m => filtered.reduce((sum, item) => sum + (values[item.id + m] ?? 0), 0));
+
+  async function toggleVisibility(cost:Cost){
+    if(locked||drag)return;
+    setWriting(true);
+    try{
+      const hidden=!cost.is_hidden;
+      const {error}=await db.from("household_fixed_costs").update({is_hidden:hidden})
+        .eq("user_id",owner).eq("id",cost.id).select("id").single();
+      if(error)throw error;
+      setItems(old=>old.map(item=>item.id===cost.id?{...item,is_hidden:hidden}:item));
+      if(!hidden&&hiddenCount===1)setShowHidden(false);
+      tell(cost.name+(hidden?"を非表示にしました。登録済みの支出は残ります。":"を再表示しました。"));
+    }catch{tell("表示設定を保存できませんでした。");}
+    finally{setWriting(false);}
+  }
 
   async function move(from: number, to: number) {
     const ordered = moveVisible(items, visible, from, to);
@@ -192,7 +210,7 @@ export default function FixedCosts({ owner, month }: { owner: string; month: str
     if (error) {
       if (error.code === "PGRST204" && error.message.includes("memo")) {
         tell("固定費メモ用のSQLを適用してから保存してください。");
-      } else tell(error.code === "23505" ? "同じ勘定区分と名称の項目があります。" : "項目を保存できませんでした。");
+      } else tell(error.code === "23505" ? "同じ勘定区分と名称の項目があります。非表示の項目もご確認ください。" : "項目を保存できませんでした。");
       return;
     }
     setItems(old => editing ? old.map(item => item.id === editing.id ? result : item) : [...old,result]);
@@ -251,6 +269,8 @@ export default function FixedCosts({ owner, month }: { owner: string; month: str
       </dialog>
       <section className="flex min-h-0 min-w-0 flex-1 flex-col gap-2">
         <fieldset disabled={locked || !!drag} className="flex shrink-0 items-center gap-2 overflow-x-auto whitespace-nowrap text-sm [&>*]:shrink-0">
+          {hiddenCount>0&&<button type="button" className={chip(showHidden)} aria-pressed={showHidden}
+            onClick={()=>setShowHidden(!showHidden)}>非表示も表示（{hiddenCount}件）</button>}
           <select aria-label="種別（勘定区分）" value={category} onChange={e => setCategory(e.target.value)} className="rounded-lg border border-slate-300 p-2">
             <option value="">すべての種別</option>
             {[...new Set([...items.map(item => item.category), category])].filter(Boolean).map(c => <option key={c}>{c}</option>)}
@@ -262,7 +282,7 @@ export default function FixedCosts({ owner, month }: { owner: string; month: str
           <span className="ml-auto text-xs text-slate-600">⠿ をドラッグして並べ替え（上下キーでも移動）</span>
         </fieldset>
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-base font-bold">{category || filters.length ? "絞り込み後の" : ""}年間合計　{yen(totals.reduce((a,b) => a+b,0))}</h2>
+          <h2 className="text-base font-bold">{category || filters.length ? "絞り込み後の" : ""}年間合計　{yen(totals.reduce((a,b) => a+b,0))}{filtered.length>visible.length&&<small className="ml-2 font-normal">月別・年間とも非表示分を含む</small>}</h2>
           <p role="status" className="text-sm text-blue-800">{pending.size ? "未保存の金額があります" : message}</p>
         </div>
         <p className="hidden text-xs text-slate-600 lg:block">金額は円単位です。Enterまたはセル移動で明細に自動保存します。空欄・0円は支出なし。月名から明細を開けます。</p>
@@ -312,6 +332,12 @@ export default function FixedCosts({ owner, month }: { owner: string; month: str
                   className={cost.memo ? "ml-1 rounded bg-amber-100 px-1.5 py-1 text-xs text-amber-900" : "ml-1 px-1 py-1 text-xs font-normal text-slate-600"}>
                   {cost.memo ? "メモあり" : "＋メモ"}
                 </button>
+                <button type="button" disabled={locked||!!drag} onClick={()=>void toggleVisibility(cost)}
+                  aria-label={cost.name+(cost.is_hidden?"を再表示":"を非表示")}
+                  className="ml-1 rounded bg-slate-100 px-1.5 py-1 text-xs font-normal text-slate-700 hover:bg-blue-100 disabled:opacity-50">
+                  {cost.is_hidden?"再表示":"非表示"}
+                </button>
+                {cost.is_hidden&&<small className="ml-1 text-amber-800">非表示中</small>}
                 {!!cost.tags?.length && <div className="break-all text-xs text-blue-700">{cost.tags.map(t => "#"+t).join(" ")}</div>}
                 <div className="break-all text-xs font-normal text-slate-500">{cost.scope}・{cost.category}・{cost.purpose} ／ {cost.payment_day === 31 ? "月末" : cost.payment_day+"日"}</div>
               </th>

@@ -106,8 +106,9 @@ export default function Import({ choices=[], owner, disabled, done, setImporting
         if (data.length < 500) break;
       }
       const matches=sameDayAmounts(entries,saved,identity);
-      const {data,error}=format==="csv"?{data:[],error:null}:await createClient().from("household_fixed_costs").select("id,name,category,purpose,scope").eq("user_id",owner).order("name");
+      const {data:allCosts,error}=format==="csv"?{data:[],error:null}:await createClient().from("household_fixed_costs").select("*").eq("user_id",owner).order("name");
       if(error) throw Error("固定費一覧を取得できませんでした。再度お試しください。");
+      const data=allCosts.filter(item=>!item.is_hidden);
       const plan=prepareFixed(entries,saved);
       if(format==="csv")plan.omit.clear();
       const ignored=draft?new Set(draft.omit):plan.omit;
@@ -126,7 +127,7 @@ export default function Import({ choices=[], owner, disabled, done, setImporting
       setReview(pending);
       setCosts(data);setFixed(ids);setOccupied(plan.occupied);exclude(ignored);
       show({matches,format,source:entries,fresh:draft?.fresh??(format==="csv"?entries:entries.map(t=>({...t,note:""}))),errors:[]});
-      tell(label+"　全"+entries.length+"件"+(draft?.fixed.some((id,i)=>id!==ids[i])?"　削除された固定費の行は選択を外しました。":""));
+      tell(label+"　全"+entries.length+"件"+(draft?.fixed.some((id,i)=>id!==ids[i])?"　非表示または削除された固定費の行は選択を外しました。":""));
   }
 
   async function resume(){
