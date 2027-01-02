@@ -43,7 +43,8 @@ test("Rakuten sources survive either upload order and exclusions survive reload"
    assert.equal(saved.length,3);
  }
 });
-import {combineStatements,overlaps} from "./balances/calculate.ts";
+import {mergeStatements,overlaps} from "./balances/calculate.ts";
+function combineStatements(...args){return mergeStatements(...args).entries;}
 
 test("Sony JPY account export and debit PDF coexist",()=>{
  const input=[["取引日","摘要","参考情報","通貨","預入額","引出額","差引残高"],
@@ -67,4 +68,24 @@ test("bank balance overrides opening and never subtracts debit amounts again",()
  assert.equal(days[0].rakuten.balance,10000);
  assert.equal(days[1].rakuten.balance,123);
  assert.equal(days[2].total,1123);
+});
+
+test("monthly reimport preserves exclusions and counts identical payments including late postings",()=>{
+ for(const bank of accounts){
+   const t={bank,entry_date:"2028-02-02",name:"商店",kind:"支出",amount:100,reported:800};
+   const old=[{...t,excluded:true},{...t,entry_date:"2028-02-08",reported:500}];
+   const late={...t,entry_date:"2028-02-01",name:"手数料",reported:900};
+   const file=[late,t,{...t,reported:700},old[1]];
+   const result=mergeStatements(old,file,false);
+   assert.equal(result.added,2);
+   assert.equal(result.matched,2);
+   assert.equal(result.entries[1].excluded,true);
+   assert.equal(result.entries[2].excluded,undefined);
+   const again=mergeStatements(result.entries,file,false);
+   assert.equal(again.added,0);
+   assert.equal(again.entries.length,4);
+   const partial=mergeStatements(again.entries,[t],false);
+   assert.equal(partial.retained,3);
+   assert.equal(dailyBalances("2028-02",opening,partial.entries)[1][bank].balance,700);
+ }
 });
