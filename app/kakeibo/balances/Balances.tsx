@@ -94,7 +94,7 @@ export default function Balances({owner,initial}:{owner:string;initial:string}){
           tell(labels[bank]+"の明細を"+entries.length+"件登録しました。");
         }}/>
         <button className={btn} onClick={()=>open()}>全明細</button>
-        <p className="text-xs text-slate-600">銀行CSVのみで計算します。振替は各銀行の明細に従い、家計簿の収支には影響しません。差額は計算残高 − 銀行残高です。</p>
+        <p className="text-xs text-slate-600">銀行明細の集計対象のみで計算します。ソニー銀行は口座CSVで入出金を確認できます。振替は各銀行の明細に従い、家計簿の収支には影響しません。差額は計算残高 − 銀行残高です。</p>
       </div>
       <div className="min-h-56 flex-1 overflow-auto rounded-xl border border-slate-200 bg-white">
         <table className="w-full min-w-[830px] border-separate border-spacing-0 text-right text-sm tabular-nums">
@@ -129,7 +129,7 @@ export default function Balances({owner,initial}:{owner:string;initial:string}){
         </div>
         {!details.length&&<p>該当する明細はありません。</p>}
         {details.map((row,i)=><div key={i} className="flex flex-wrap items-center gap-2 border-t border-slate-200 py-2 text-sm">
-          <span>{row.entry_date.slice(5)}</span><b className="min-w-24 flex-1 break-all">{row.name}</b>
+          <span>{row.entry_date.slice(5)}</span><b className="min-w-24 flex-1 break-all">{row.bank==='sony'?(row.source==='pdf'?'【PDF】':'【口座】'):row.bank==='rakuten'&&(row.source==='debit'?'【デビット】':'【口座】')}{row.name}{row.excluded&&'（集計外）'}</b>
           <span>{row.kind==="支出"?"出金":"入金"} {yen(row.amount)}</span>
           <b>{labels[row.bank]}</b>
         </div>)}

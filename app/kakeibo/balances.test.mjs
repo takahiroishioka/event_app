@@ -27,3 +27,36 @@ test("zero, missing and invalid opening balances are distinct",()=>{
  assert.equal(parseBalance("０"),0);assert.equal(parseBalance(""),null);
  assert.equal(parseBalance("−1,200"),-1200);assert.equal(parseBalance("1,2"),undefined);
 });
+
+test("Rakuten sources survive either upload order and exclusions survive reload",()=>{
+ const bank=parseRows(rows,1,detect(rows[0]),"rakuten","2028-02",false).entries;
+ const debit=[{...bank[0],name:"店舗",reported:null}];
+ for(const first of [true,false]){
+   const result=combineStatements(combineStatements([],first?debit:bank,first),first?bank:debit,!first);
+   assert.equal(result.length,3);
+   assert.equal(overlaps(result).size,1);
+   result.find(r=>r.source==="bank").excluded=true;
+   const saved=combineStatements(JSON.parse(JSON.stringify(result)),debit,true);
+   const day=dailyBalances("2028-02",opening,saved)[0].rakuten;
+   assert.equal(day.balance,6500);
+   assert.equal(day.reported,6500);
+   assert.equal(saved.length,3);
+ }
+});
+import {combineStatements,overlaps} from "./balances/calculate.ts";
+
+test("Sony JPY account export and debit PDF coexist",()=>{
+ const input=[["取引日","摘要","参考情報","通貨","預入額","引出額","差引残高"],
+ ["2028年2月1日","振込","備考","JPY","500.000000","","500.000000"],
+ ["2028年2月2日","デビット","","JPY","","100.000000","400.000000"]];
+ const {entries}=parseRows(input,1,detect(input[0]),"sony","2028-02",false);
+ assert.equal(entries[0].name,"振込 ／ 備考");
+ const pdf={...entries[1],source:"pdf",reported:null,excluded:true};
+ const both=combineStatements([pdf],entries,false);
+ assert.equal(overlaps(both).size,1);
+ const day=dailyBalances("2028-02",opening,both)[1].sony;
+ assert.equal(day.balance,400);
+ assert.equal(day.reported,400);
+ input[1][3]="USD";
+ assert.throws(()=>parseRows(input,1,detect(input[0]),"sony","2028-02",false));
+});
