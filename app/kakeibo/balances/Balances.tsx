@@ -86,7 +86,7 @@ export default function Balances({owner,initial}:{owner:string;initial:string}){
           {accounts.map(a=><label key={a}>{labels[a]}・{uses[a]}<input className="mt-1 block w-full min-w-0 rounded-lg border border-slate-300 p-2 text-right text-base tabular-nums" name={a} inputMode="numeric" placeholder="未設定" defaultValue={data.opening[a]?.toLocaleString("ja-JP")??""}/></label>)}
           <button className="rounded-lg bg-blue-700 px-4 py-3 font-bold text-white">月初残高を保存</button>
         </fieldset>
-        <p role="status" className="mt-2 text-xs text-blue-800">{notice||(dirty?"未保存です。保存すると表に反映します。":"空欄の口座は合計に含みません。残高ゼロの場合は 0 を入力してください。")}</p>
+        <p role="status" className="mt-2 text-xs text-blue-800">{notice||(dirty?"未保存です。保存すると表に反映します。":"最初の銀行残高が記録されるまでは月初残高を表示します。空欄ならその間は合計に含みません。")}</p>
       </form>
       <div className="flex flex-wrap items-center gap-2 text-sm">
         <StatementImport owner={owner} month={month} rows={data.rows} done={(bank,entries)=>{
@@ -94,13 +94,13 @@ export default function Balances({owner,initial}:{owner:string;initial:string}){
           tell(labels[bank]+"の明細を"+entries.length+"件登録しました。");
         }}/>
         <button className={btn} onClick={()=>open()}>全明細</button>
-        <p className="text-xs text-slate-600">銀行明細の集計対象のみで計算します。ソニー銀行は口座CSVで入出金を確認できます。振替は各銀行の明細に従い、家計簿の収支には影響しません。</p>
+        <p className="text-xs text-slate-600">銀行明細の各日最後の残高を表示します。残高の記載がない日は直近の値を引き継ぎます。振替は各銀行の明細に従い、家計簿の収支には影響しません。</p>
       </div>
       <div className="min-h-56 flex-1 overflow-auto rounded-xl border border-slate-200 bg-white">
         <table className="w-full min-w-[830px] border-separate border-spacing-0 text-right text-sm tabular-nums">
           <thead className="sticky top-0 z-20 bg-slate-900 text-white"><tr>
             <th className="sticky left-0 bg-slate-900 p-3">日付</th>
-            {accounts.map(a=><th key={a} className="p-3">{labels[a]}<small className="block font-normal">{uses[a]}・{data.rows.filter(t=>t.bank===a).length}件</small></th>)}<th className="p-3">合計残高<small className="block font-normal">設定済み {accounts.filter(a=>data.opening[a]!==null).length}口座</small></th>
+            {accounts.map(a=><th key={a} className="p-3">{labels[a]}<small className="block font-normal">{uses[a]}・{data.rows.filter(t=>t.bank===a).length}件</small></th>)}<th className="p-3">合計残高</th>
           </tr></thead>
           <tbody>{days.map(day=><tr key={day.date} className="hover:bg-blue-50">
             <th className="sticky left-0 bg-slate-100 px-2"><button className="py-3 text-blue-800" onClick={()=>open(day.date)}>{m}/{day.date.slice(-2)}</button></th>
@@ -109,7 +109,6 @@ export default function Balances({owner,initial}:{owner:string;initial:string}){
               return <td key={a} className="border-b border-slate-100">
                 <button className="w-full px-3 py-2 text-right hover:bg-blue-100" onClick={()=>open(day.date,a)}>
                   <b>{yen(cell.balance)}</b>
-                  {cell.reported!==null&&<small className="block">銀行 {yen(cell.reported)}</small>}
                   {(cell.income>0||cell.expense>0)&&<small className="block">
                     {cell.income>0&&<span className="text-teal-700">＋{yen(cell.income)} </span>}
                     {cell.expense>0&&<span className="text-red-700">−{yen(cell.expense)}</span>}

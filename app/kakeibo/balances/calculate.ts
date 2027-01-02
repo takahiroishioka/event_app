@@ -27,9 +27,9 @@ export function dailyBalances(month:string,opening:Opening,rows:Entry[]){
   }
   const running={...opening};
   for(const day of days)for(const a of accounts){
-    const start=running[a];
-    if(start===null)continue;
-    day[a].balance=running[a]=start+day[a].income-day[a].expense;
+    const value=day[a].reported??running[a];
+    if(value===null)continue;
+    day[a].balance=running[a]=value;
     day.total=(day.total??0)+running[a];
   }
   return days;
