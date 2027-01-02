@@ -1,5 +1,4 @@
 import { redirect } from "next/navigation";
-import SiteHeader from "@/components/SiteHeader";
 import { createClient } from "@/lib/supabase/server";
 import FixedCosts from "./FixedCosts";
 
@@ -12,5 +11,5 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
   const { month } = await searchParams;
   const initial = typeof month === "string" && /^[1-9]\d{3}-(0[1-9]|1[0-2])$/.test(month)
     ? month : new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Tokyo" }).format(new Date()).slice(0,7);
-  return <><SiteHeader /><FixedCosts key={user.id + initial} owner={user.id} month={initial} /></>;
+  return <FixedCosts key={user.id + initial} owner={user.id} month={initial} />;
 }

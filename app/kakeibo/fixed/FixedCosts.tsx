@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { paymentDate, parseAmount } from "./amount";
 import { moveVisible, parseTags } from "./ordering";
@@ -38,7 +38,7 @@ function Cell({ cost, month, value, save, mark }: {
   }
   return <td className="border-b border-r border-slate-200 p-1">
     <input aria-label={cost.name + " " + month + "の金額"} inputMode="numeric" disabled={busy}
-      className="w-full min-w-24 rounded-md px-2 py-3 text-right tabular-nums placeholder:text-slate-300 focus:bg-white focus:outline-2 focus:outline-blue-600"
+      className="w-full min-w-0 rounded-md px-1 py-2 text-right text-xs 2xl:text-sm tabular-nums placeholder:text-slate-300 focus:bg-white focus:outline-2 focus:outline-blue-600"
       placeholder="—" value={draft ?? value?.toLocaleString("ja-JP") ?? ""}
       onFocus={e => e.target.select()}
       onChange={e => { setDraft(e.target.value); mark(true); setStatus(""); }}
@@ -61,6 +61,7 @@ export default function FixedCosts({ owner, month }: { owner: string; month: str
   const [pending, setPending] = useState(new Set<string>());
   const [state, setState] = useState("loading");
   const [message, tell] = useState("");
+  const editor=useRef<HTMLDialogElement>(null);
   const [editing, edit] = useState<Cost | null>(null);
   const [writing, setWriting] = useState(false);
   const [revision, refresh] = useState(0);
@@ -161,18 +162,19 @@ export default function FixedCosts({ owner, month }: { owner: string; month: str
     return true;
   }
 
-  function startEditing(cost: Cost, focusMemo = false) {
-    if (editing?.id !== cost.id) {
+  function startEditing(cost: Cost | null, focusMemo = false) {
+    tell("");
+    if (editing?.id !== cost?.id) {
       edit(cost);
-      setTagText((cost.tags ?? []).join("、"));
+      setTagText((cost?.tags ?? []).join("、"));
     }
-    if (focusMemo) {
-      requestAnimationFrame(() => {
-        const input = document.getElementById("fixed-memo");
-        input?.focus({ preventScroll: true });
-        input?.scrollIntoView({ block: "center" });
-      });
-    } else window.scrollTo(0,0);
+    requestAnimationFrame(()=>{
+      const dialog=editor.current;
+      if(!dialog)return;
+      if(!dialog.open)dialog.showModal();
+      dialog.querySelector<HTMLElement>(focusMemo?"#fixed-memo":"input[name=name]")?.focus();
+    });
+
   }
 
   async function saveItem(form: HTMLFormElement) {
@@ -195,14 +197,15 @@ export default function FixedCosts({ owner, month }: { owner: string; month: str
     }
     setItems(old => editing ? old.map(item => item.id === editing.id ? result : item) : [...old,result]);
     setTagText("");
-    form.reset(); edit(null); tell(record.name + "を保存しました。");
+    form.reset(); editor.current?.close(); edit(null); tell(record.name + "を保存しました。");
   }
 
-  return <main className="w-full min-w-0 space-y-5 px-4 py-7 text-slate-900 lg:px-7">
+  return <main className="flex h-dvh w-full min-w-0 flex-col gap-2 overflow-auto bg-slate-50 p-2 text-slate-900 lg:p-3">
     {modal}
-    <Link className="font-bold text-blue-700" onClick={e => { if (locked) e.preventDefault(); }} href={"/kakeibo?month=" + year + month.slice(4)}>← 家計簿に戻る</Link>
-    <div className="flex flex-wrap items-center justify-between gap-3">
-      <h1 className="text-3xl font-black">固定費一覧</h1>
+    <div className="flex flex-wrap items-center gap-2 text-sm sm:gap-4">
+      <Link className="font-bold text-blue-700" onClick={e => { if (locked) e.preventDefault(); }} href={"/kakeibo?month=" + year + month.slice(4)}>← 家計簿に戻る</Link>
+      <h1 className="mr-auto text-lg font-black">固定費一覧</h1>
+      {state!=="loading"&&state!=="error"&&<button disabled={locked} className="rounded-lg bg-blue-700 px-3 py-2 font-bold text-white disabled:opacity-50" onClick={()=>startEditing(null)}>＋ 項目を追加</button>}
       <fieldset disabled={locked} className="flex items-center gap-4 rounded-full bg-white px-4 py-2 font-bold shadow-sm">
         <button disabled={year <= 1000} onClick={() => changeYear(year-1)}>‹ 前年</button>
         <span>{year}年</span><button disabled={year >= 9999} onClick={() => changeYear(year+1)}>翌年 ›</button>
@@ -210,6 +213,9 @@ export default function FixedCosts({ owner, month }: { owner: string; month: str
     </div>
     {state === "loading" ? <p>読み込み中…</p> : state === "error" ?
       <p role="alert">固定費を読み込めませんでした。<button className="underline" onClick={() => changeYear(year)}>再読み込み</button></p> : <>
+      <dialog ref={editor} aria-label={editing?"固定費を編集":"固定費を追加"} onCancel={e=>{if(writing)e.preventDefault()}}
+        onClose={()=>{edit(null);setTagText("");editor.current?.querySelector("form")?.reset()}}
+        className="fixed inset-0 m-auto max-h-[90dvh] w-[94vw] max-w-5xl overflow-auto rounded-2xl bg-white text-slate-900 backdrop:bg-slate-950/50">
       <form key={editing?.id ?? "new"} className="rounded-2xl bg-white p-5 shadow-sm" onSubmit={e => { e.preventDefault(); void saveItem(e.currentTarget); }}>
         <h2 className="mb-3 text-lg font-bold">{editing ? "項目を編集（登録済みの明細は変更されません）" : "固定費の項目を追加"}</h2>
         <fieldset disabled={locked} className="grid items-end gap-3 text-sm font-bold sm:grid-cols-2 lg:grid-cols-[2fr_1fr_1fr_1fr_1fr_auto]">
@@ -237,12 +243,14 @@ export default function FixedCosts({ owner, month }: { owner: string; month: str
           </label>
           <div className="flex flex-wrap items-center gap-3 lg:flex-col">
             <button className={action}>{editing ? "更新する" : "＋ 項目を追加"}</button>
-            {editing && <button type="button" onClick={() => { edit(null); setTagText(""); }}>編集をやめる</button>}
+            <button type="button" onClick={()=>{editor.current?.close();tell("")}}>キャンセル</button>
           </div>
         </fieldset>
+        {message&&<p role="alert" className="mt-2 text-red-700">{message}</p>}
       </form>
-      <section className="min-w-0 rounded-2xl bg-white p-4 shadow-sm">
-        <fieldset disabled={locked || !!drag} className="mb-3 flex flex-wrap items-center gap-2 text-sm">
+      </dialog>
+      <section className="flex min-h-0 min-w-0 flex-1 flex-col gap-2">
+        <fieldset disabled={locked || !!drag} className="flex shrink-0 items-center gap-2 overflow-x-auto whitespace-nowrap text-sm [&>*]:shrink-0">
           <select aria-label="種別（勘定区分）" value={category} onChange={e => setCategory(e.target.value)} className="rounded-lg border border-slate-300 p-2">
             <option value="">すべての種別</option>
             {[...new Set([...items.map(item => item.category), category])].filter(Boolean).map(c => <option key={c}>{c}</option>)}
@@ -254,21 +262,21 @@ export default function FixedCosts({ owner, month }: { owner: string; month: str
           <span className="ml-auto text-xs text-slate-600">⠿ をドラッグして並べ替え（上下キーでも移動）</span>
         </fieldset>
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-xl font-bold">{category || filters.length ? "絞り込み後の" : ""}年間合計　{yen(totals.reduce((a,b) => a+b,0))}</h2>
+          <h2 className="text-base font-bold">{category || filters.length ? "絞り込み後の" : ""}年間合計　{yen(totals.reduce((a,b) => a+b,0))}</h2>
           <p role="status" className="text-sm text-blue-800">{pending.size ? "未保存の金額があります" : message}</p>
         </div>
-        <p className="my-3 text-sm text-slate-600">金額は円単位です。Enterまたはセル移動で明細に自動保存します。空欄・0円は支出なし。月名から明細を開けます。</p>
-        <div className="max-h-[65vh] overflow-auto rounded-xl border border-slate-200">
-          <table className="w-full border-separate border-spacing-0 text-sm">
+        <p className="hidden text-xs text-slate-600 lg:block">金額は円単位です。Enterまたはセル移動で明細に自動保存します。空欄・0円は支出なし。月名から明細を開けます。</p>
+        <div className="min-h-32 flex-1 scroll-pt-12 scroll-pb-12 scroll-pl-40 sm:scroll-pl-48 overflow-auto rounded-xl border border-slate-200 bg-white">
+          <table className="w-full min-w-[1250px] table-fixed border-separate border-spacing-0 text-sm">
             <thead className="sticky top-0 z-20 bg-slate-900 text-white"><tr>
-              <th className="sticky left-0 z-10 min-w-36 bg-slate-900 p-3 text-left">固定費・支払日</th>
+              <th className="sticky left-0 z-10 w-40 sm:w-48 bg-slate-900 p-2 text-left">固定費・支払日</th>
               {months.map((m,i) => <th key={m} className={m === month ? "bg-blue-600" : "bg-slate-900"}>
                 <Link className="block p-3 underline underline-offset-4" onClick={e => { if (locked) e.preventDefault(); }} href={"/kakeibo?month="+m}>{i+1}月</Link>
               </th>)}
             </tr></thead>
             <tbody>{visible.map((cost,index) => <tr key={cost.id} data-cost-row={index}
               className={drag?.to === index ? "outline-2 -outline-offset-2 outline-blue-500 bg-blue-100" : "hover:bg-blue-50/50 has-[input:focus]:bg-blue-100 has-[input:focus]:[&>th]:bg-blue-200"}>
-              <th className="sticky left-0 z-10 max-w-56 border-b border-r border-slate-200 bg-white/95 p-3 text-left">
+              <th className="sticky left-0 z-10 border-b border-r border-slate-200 bg-white p-2 text-left">
                 <button disabled={locked} aria-label={cost.name+"を並べ替え"} className="float-left mr-2 cursor-grab touch-none select-none rounded bg-slate-100 px-2 py-1 text-xl text-slate-600 active:cursor-grabbing"
                   onKeyDown={e => {
                     if (e.key === "ArrowUp" || e.key === "ArrowDown") {
@@ -316,12 +324,12 @@ export default function FixedCosts({ owner, month }: { owner: string; month: str
             </tr>)}</tbody>
             <tfoot className="sticky bottom-0 z-10 bg-blue-50 text-right font-bold"><tr>
               <th className="sticky left-0 bg-blue-50 p-3 text-left">月別合計</th>
-              {totals.map((n,i) => <td key={i} className="whitespace-nowrap bg-blue-50 p-3">{yen(n)}</td>)}
+              {totals.map((n,i) => <td key={i} className="whitespace-nowrap bg-blue-50 px-1 py-3 text-xs tabular-nums">{yen(n)}</td>)}
             </tr></tfoot>
           </table>
         </div>
         {!!items.length && !visible.length && <p className="py-6 text-center">条件に一致する固定費がありません。</p>}
-        {!items.length && <p className="py-6 text-center">上のフォームで項目を追加すると、月ごとに金額を入力できます。</p>}
+        {!items.length && <p className="py-6 text-center">「＋ 項目を追加」で固定費を登録すると、月ごとに金額を入力できます。</p>}
       </section>
     </>}
   </main>;

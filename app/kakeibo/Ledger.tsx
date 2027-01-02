@@ -9,6 +9,8 @@ import SpendingCharts from "./SpendingCharts";
 import { CalendarDays, ChartColumn, ChevronDown, Bus, CarFront, ChevronLeft, ChevronRight, Fuel, Pencil, Store, Trash2 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import Link from "next/link";
+import NewFixedCost from "./NewFixedCost";
+import type {Cost} from "./pdfFixed";
 import ReviewList from "./ReviewList";
 import Import from "./Import";
 import Filters, { matchesFilter, type Filter } from "./Filters";
@@ -45,6 +47,29 @@ export default function Ledger({ owner, today, initialFilter, seed }: { seed: st
   const [month, setMonth] = useState(today.slice(0, 7));
   const [draft, setDraft] = useState({ ...blank, scope: initialFilter === "経費" ? "経費" : "家計", day: String(Number(today.slice(-2))) });
   const [editing, setEditing] = useState("");
+  const [costs,setCosts]=useState<Cost[]>([]);
+  const [fixed,setFixed]=useState<Cost|null>(null);
+  const [addingCost,setAddingCost]=useState(false);
+  const [costState,setCostState]=useState("loading");
+  const [retryCosts,setRetryCosts]=useState(0);
+  useEffect(()=>{
+    if(!editing||seed)return;
+    let live=true;
+    async function loadCosts(){
+      const list:Cost[]=[];
+      while(live){
+        const {data,error}=await db.from("household_fixed_costs").select("id,name,scope,category,purpose")
+          .eq("user_id",owner).order("name").order("id").range(list.length,list.length+499);
+        if(!live)return;
+        if(error){setCostState("error");return;}
+        list.push(...data);
+        if(data.length<500){setCosts(list);setCostState("ready");return;}
+      }
+    }
+    void loadCosts();
+    return ()=>{live=false};
+  },[db,owner,editing,seed,retryCosts]);
+  const selectedCost=editing&&draft.kind==="支出"?fixed:null;
   const [storedRows, setRows] = useState<Entry[] | null>(null);
   const rows = seed ? exampleMonth(month, seed) : storedRows;
   const history=useCategoryHistory(owner,!seed);
@@ -59,6 +84,7 @@ export default function Ledger({ owner, today, initialFilter, seed }: { seed: st
   const dayInput = useRef<HTMLInputElement>(null);
 
   function applyPreset(preset: Pick<typeof blank, "name" | "kind" | "category" | "purpose" | "scope">) {
+    setFixed(null);
     setDraft({ ...draft, ...preset });
     dayInput.current?.focus();
     dayInput.current?.select();
@@ -108,8 +134,9 @@ export default function Ledger({ owner, today, initialFilter, seed }: { seed: st
     if (seed || busy || !rows) return;
     if (removeId && !window.confirm("この明細を削除しますか？")) return;
     const { day, amount, name, category, purpose, kind, note } = draft;
+    const conversion:Partial<Pick<Cost,'scope'|'category'|'purpose'> & {fixed_id:string;fixed_month:string}>=selectedCost?{fixed_id:selectedCost.id,fixed_month:month+"-01",scope:selectedCost.scope,category:selectedCost.category,purpose:selectedCost.purpose}:{};
     const record = { user_id: owner, scope: draft.scope, entry_date: month + "-" + String(Number(day)).padStart(2, "0"),
-      amount: Number(amount), name: name.trim(), category: category.trim(), purpose: kind === "支出" ? purpose.trim() : "", kind, note };
+      amount: Number(amount), name: name.trim(), category: category.trim(), purpose: kind === "支出" ? purpose.trim() : "", kind, note, ...conversion };
     if (!removeId && (!record.name || !record.category || (kind === "支出" && !record.purpose))) {
       setMessage("名称と区分は空白以外で入力してください。"); return;
     }
@@ -125,13 +152,15 @@ export default function Ledger({ owner, today, initialFilter, seed }: { seed: st
         if (!await confirmDuplicates(matches, editing ? "更新" : "登録")) return;
       }
       const query = removeId ? table.delete().eq("id", removeId).eq("user_id", owner)
-        : editing ? table.update(record).eq("id", editing).eq("user_id", owner) : table.insert(record);
+        : editing ? table.update(record).eq("id", editing).eq("user_id", owner).is("fixed_id",null) : table.insert(record);
       const { error } = await query.select("id").single();
+      if(error?.code==="23505"&&selectedCost){setMessage("この月の固定費はすでに登録されています。明細は変更していません。");return;}
       if (error) throw error;
-      setMessage(removeId ? "削除しました。" : editing ? "更新しました。" : name + "を登録しました。");
+      setMessage(selectedCost?selectedCost.name+" の固定費に変更しました。":removeId ? "削除しました。" : editing ? "更新しました。" : name + "を登録しました。");
       if (!removeId) {
         if (filter !== "すべて") setFilter(record.scope);
         setDraft({ ...blank, scope: record.scope });
+        setFixed(null);
         setEditing("");
       }
       reload();
@@ -290,6 +319,9 @@ export default function Ledger({ owner, today, initialFilter, seed }: { seed: st
                 onClick={() => applyPreset({ name, kind, category, purpose, scope })}>{label} <small>{scope}</small></button>)}
         </fieldset>
       </section>
+      {addingCost&&<NewFixedCost editingEntry owner={owner} categories={choices} costs={costs}
+        row={{...draft,amount:Number(draft.amount),entry_date:month+"-"+draft.day.padStart(2,"0")}}
+        close={()=>setAddingCost(false)} created={cost=>{setCosts(old=>[...old,cost]);setFixed(cost);setAddingCost(false)}}/>}
       <form ref={form} className={panel + " scroll-mt-24"} onSubmit={e => { e.preventDefault(); void save(); }}
         onKeyDown={e => {
           if (e.target instanceof HTMLInputElement && e.target.type === "date") return;
@@ -329,18 +361,35 @@ export default function Ledger({ owner, today, initialFilter, seed }: { seed: st
               </label>
             </div>
           </div>
-          <label>区分<select className={field} {...bind("kind")}><option>支出</option><option>収入</option></select></label>
-          <div className="col-span-2 flex gap-2">{["家計","経費"].map(scope =>
+          <label>区分<select className={field} value={draft.kind} onChange={e=>{setFixed(null);setDraft({...draft,kind:e.target.value})}}><option>支出</option><option>収入</option></select></label>
+          {editing&&draft.kind==="支出"&&<div className="col-span-2 rounded-xl bg-blue-50 p-3">
+            <label>固定費
+              <select className={field} disabled={costState!=="ready"} value={selectedCost?.id??""} onChange={e=>setFixed(costs.find(c=>c.id===e.target.value)??null)}>
+                <option value="">{costState==="loading"?"読み込み中…":"通常の支出"}</option>
+                {costs.map(cost=>{
+                  const used=rows?.some(r=>r.fixed_id===cost.id);
+                  return <option key={cost.id} value={cost.id} disabled={used}>{cost.name}（{cost.scope}・{cost.category}）{used?" 今月登録済み":""}</option>;
+                })}
+              </select>
+            </label>
+            {costState==="error"?<button type="button" className="mt-2 underline" onClick={()=>{setCostState("loading");setRetryCosts(n=>n+1)}}>固定費の読み込みに失敗しました。再試行</button>:
+              <button type="button" disabled={costState!=="ready"} className="mt-2 py-1 text-blue-700" onClick={()=>{
+                if(!dayInput.current?.reportValidity())return;
+                setAddingCost(true);
+              }}>＋ 固定費を新規追加</button>}
+            {selectedCost&&<p className="mt-1 break-all text-sm font-normal">{selectedCost.scope}・{selectedCost.category}・{selectedCost.purpose} として{m}月の固定費に反映します。</p>}
+          </div>}
+          {!selectedCost&&<div className="col-span-2 flex gap-2">{["家計","経費"].map(scope =>
             <button type="button" key={scope} aria-pressed={draft.scope === scope} onClick={() => setDraft({...draft,scope})}
-              className={"flex-1 rounded-xl border py-2 " + (draft.scope === scope ? tone(scope) + " ring-2 ring-current" : "border-slate-200 text-slate-500")}>{scope}</button>)}</div>
+              className={"flex-1 rounded-xl border py-2 " + (draft.scope === scope ? tone(scope) + " ring-2 ring-current" : "border-slate-200 text-slate-500")}>{scope}</button>)}</div>}
           <label className="col-span-2">名称<input required maxLength={150} className={field} {...bind("name")}/></label>
           <label className="col-span-2">税込金額（円）<input type="number" inputMode="numeric" required min={1} max={999999999} className={field} {...bind("amount")}/></label>
-          <div>勘定区分<CategoryField aria-label="勘定区分" required options={choices} className={field} {...bind("category")}/></div>
-          {draft.kind === "支出" && <label>用途区分<input required list="purposes" maxLength={60} className={field} {...bind("purpose")}/></label>}
+          {!selectedCost&&<div>勘定区分<CategoryField aria-label="勘定区分" required options={choices} className={field} {...bind("category")}/></div>}
+          {!selectedCost&&draft.kind === "支出" && <label>用途区分<input required list="purposes" maxLength={60} className={field} {...bind("purpose")}/></label>}
           <datalist id="purposes"><option value="消費"/><option value="浪費"/><option value="投資"/></datalist>
           <label className="col-span-2">備考（任意）<input maxLength={1000} className={field} {...bind("note")}/></label>
-          <button type="submit" disabled={!rows} className="col-span-2 rounded-xl bg-blue-600 py-3 text-base text-white disabled:opacity-50">{busy ? "処理中…" : editing ? "更新する" : "確定して追加"}</button>
-          {editing && <button type="button" className="col-span-2" onClick={() => { setEditing(""); setDraft({...blank, scope: filter === "経費" ? "経費" : "家計"}); }}>編集をやめる</button>}
+          <button type="submit" disabled={!rows} className="col-span-2 rounded-xl bg-blue-600 py-3 text-base text-white disabled:opacity-50">{busy ? "処理中…" : selectedCost?"固定費に変更する":editing ? "更新する" : "確定して追加"}</button>
+          {editing && <button type="button" className="col-span-2" onClick={() => { setEditing(""); setFixed(null); setDraft({...blank, scope: filter === "経費" ? "経費" : "家計"}); }}>編集をやめる</button>}
         </fieldset>
         <p role="status" className="mt-2 text-sm">{message}</p>
       </form></>}
@@ -369,7 +418,7 @@ export default function Ledger({ owner, today, initialFilter, seed }: { seed: st
             <fieldset disabled={busy || !!editing || importing} className="flex shrink-0 disabled:opacity-40">
               <button aria-label={row.name+"を編集"} className="p-3 text-blue-700" onClick={() => {
                 setDraft({ ...row, day: String(Number(row.entry_date.slice(-2))), amount: String(row.amount) });
-                setEditing(row.id); setMessage(""); form.current?.scrollIntoView();
+                setCostState("loading"); setFixed(null); setEditing(row.id); setMessage(""); form.current?.scrollIntoView();
               }}><Pencil size={17}/></button>
               <button aria-label={row.name+"を削除"} className="p-3" onClick={() => void save(row.id)}><Trash2 size={17}/></button>
             </fieldset>)}

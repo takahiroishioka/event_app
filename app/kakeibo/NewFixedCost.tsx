@@ -7,8 +7,8 @@ import type {Transaction} from "./csv";
 import type {Cost} from "./pdfFixed";
 
 const field="block w-full rounded-lg border border-slate-300 bg-white p-2 text-base";
-export default function NewFixedCost({categories,row,owner,costs,close,created}:{
-  categories:string[]; row:Transaction; owner:string; costs:Cost[]; close:()=>void; created:(cost:Cost)=>void;
+export default function NewFixedCost({editingEntry=false,categories,row,owner,costs,close,created}:{
+  editingEntry?:boolean; categories:string[]; row:Transaction; owner:string; costs:Cost[]; close:()=>void; created:(cost:Cost)=>void;
 }){
   const [category,setCategory]=useState(row.category);
   const dialog=useRef<HTMLDialogElement>(null);
@@ -49,7 +49,7 @@ export default function NewFixedCost({categories,row,owner,costs,close,created}:
         </select></label>
         <div>勘定区分<CategoryField aria-label="勘定区分" options={categories} name="category" required className={field} value={category} onChange={e=>setCategory(e.target.value)}/></div>
         <label>用途区分<input className={field} name="purpose" required maxLength={60} defaultValue={row.purpose} list="purposes"/></label>
-        <p className="col-span-2 text-sm text-slate-600">固定費一覧に追加し、この行に設定します。金額は明細の取込時に登録されます。</p>
+        <p className="col-span-2 text-sm text-slate-600">{editingEntry?"固定費一覧に項目を追加します。明細は「固定費に変更する」を押すと反映されます。":"固定費一覧に追加し、この行に設定します。金額は明細の取込時に登録されます。"}</p>
         {error&&<p className="col-span-2 text-red-700" role="alert">{error}</p>}
         <div className="col-span-2 flex justify-end gap-3">
           <button type="button" className="p-2" onClick={close}>キャンセル</button>
